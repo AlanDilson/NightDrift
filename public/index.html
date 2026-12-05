@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#17132a">
+<title>Night Drift</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="loading"><div class="logo">NIGHT <b>DRIFT</b></div><div class="bar"><i id="loadBar"></i></div><div class="lbl" id="loadTxt">Loading engine…</div></div>
+
+<!-- MAIN MENU -->
+<section class="screen" id="s-menu">
+  <header class="topbar"><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div><div class="tools"><button class="chip" id="bDemo">▶ Demo</button><button class="chip" id="bSound" aria-label="Sound on or off">🔊</button><button class="chip" id="bQuality">Graphics: High</button></div></header>
+  <div class="fill"></div>
+  <div class="panel" id="mPanel">
+    <h1 class="logo">NIGHT <b>DRIFT</b></h1>
+    <div class="carline"><span id="menuCar">Kumo S</span> · <span class="dim" id="menuBest">Best 0</span></div>
+    <div class="maps" id="mapsSolo"></div>
+    <button class="btn primary" id="bSolo">SOLO RACE</button>
+    <div class="row2">
+      <button class="btn" id="bOnline">ONLINE <small>up to 6</small></button>
+      <button class="btn" id="bGarage">GARAGE</button>
+    </div>
+    <details class="credit"><summary>Credits</summary>Car models by Aeroux / Aeroux Games 3D, licensed under <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, recoloured and adjusted for the game: <a href="https://sketchfab.com/3d-models/toyota-corolla-ae86-super-drift-3d-911e87b9ffbd4d6fa76a5f4475394f27">“Toyota Corolla AE86 – Super Drift 3D”</a>; <a href="https://sketchfab.com/3d-models/honda-civic-ek9-super-drift-2-f683404c03b54507a5449467b33b109b">“Honda Civic EK9 – Super Drift 2”</a>; <a href="https://sketchfab.com/3d-models/mazda-rx-7-fc-tuned-super-drift-3d-f4c7078d864d453b89e1d1c2245715e9">“Mazda RX-7 FC (Tuned) – Super Drift 3D”</a>; <a href="https://sketchfab.com/3d-models/ford-escort-mk2-rally-car-super-rally-3d-3dbdea3e316b4cbda042b76c17f6990b">“Ford Escort MK2 Rally Car – Super Rally 3D”</a>; <a href="https://sketchfab.com/3d-models/ford-mustang-gt-2005-244222815f1441389a26c475668d64d6">“Ford Mustang GT 2005”</a>; <a href="https://sketchfab.com/3d-models/mitsubishi-lancer-evolution-iv-fixed-45abd8dc56514cb2980c2665c4f10d70">“Mitsubishi Lancer Evolution IV [FIXED]”</a>.</details>
+  </div>
+</section>
+
+<!-- GARAGE -->
+<section class="screen" id="s-garage">
+  <header class="topbar"><button class="chip" data-back>‹ Back</button><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div></header>
+  <div class="gtitle"><div class="big" id="gName">Kumo S</div><div class="dim" id="gDesc"></div></div>
+  <button class="arrow left" id="gPrev" aria-label="Previous car">‹</button>
+  <button class="arrow right" id="gNext" aria-label="Next car">›</button>
+  <div class="fill"></div>
+  <div class="panel sheet" id="gPanel">
+    <div class="stats" id="gStats"></div>
+    <div class="dim small" id="gNote"></div>
+    <div id="gLocked"><button class="btn primary" id="gBuy">BUY</button></div>
+    <div id="gOwned">
+      <div class="lbl">Paint</div>
+      <div class="paints" id="gPaints"></div>
+      <div class="lbl">Upgrades</div>
+      <div id="gUps"></div>
+      <button class="btn primary" id="gSelect">SELECT</button>
+    </div>
+  </div>
+</section>
+
+<!-- ONLINE -->
+<section class="screen" id="s-online">
+  <header class="topbar"><button class="chip" data-back>‹ Back</button><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div></header>
+  <div class="fill"></div>
+  <div class="panel">
+    <h2>Online drift battle</h2>
+    <p class="dim">Long sprint race for up to 6 drivers. First across the finish line wins; drifting earns coins.</p>
+    <label class="lbl" for="iName">Your name</label>
+    <input id="iName" maxlength="16" autocomplete="off" placeholder="Driver">
+    <button class="btn primary" id="bFind">FIND RANDOM OPPONENT</button>
+    <button class="btn" id="bCreate">CREATE PRIVATE ROOM</button>
+    <div class="joinrow"><input id="iCode" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="bJoin">JOIN</button></div>
+    <div class="dim small" id="netStatus"></div>
+  </div>
+</section>
+
+<!-- SEARCHING FOR RANDOM OPPONENTS -->
+<section class="screen" id="s-search">
+  <div class="fill"></div>
+  <div class="panel center">
+    <div class="radar"><i></i><i></i><i></i></div>
+    <h2 id="sTitle">Finding opponents…</h2>
+    <div class="found" id="sDots"></div>
+    <div class="dim" id="sInfo">Looking for drivers online</div>
+    <button class="btn" id="bAiInstead" style="display:none">RACE THE AI WHILE YOU WAIT</button>
+    <button class="btn" id="bCancel">CANCEL</button>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section class="screen" id="s-lobby">
+  <header class="topbar"><button class="chip" id="bLeave">‹ Leave</button><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div></header>
+  <div class="fill"></div>
+  <div class="panel">
+    <div class="lobbyhead"><div><div class="lbl">Room code</div><div class="code" id="lCode">----</div></div><button class="btn small" id="bInvite">Invite friends</button></div>
+    <div class="players" id="lPlayers"></div>
+    <div class="lbl">Map</div>
+    <div class="maps" id="mapsLobby"></div>
+    <button class="btn primary" id="bStart">START RACE</button>
+    <div class="dim small center" id="lWait"></div>
+  </div>
+</section>
+
+<!-- RESULTS -->
+<section class="screen" id="s-results">
+  <div class="fill"></div>
+  <div class="panel">
+    <h2 id="rTitle">Results</h2>
+    <div id="rList"></div>
+    <div class="earn"><span class="coin"></span>+<b id="rCoins">0</b> coins</div>
+    <button class="btn primary" id="rAgain">RACE AGAIN</button>
+    <button class="btn" id="rFind">FIND NEW OPPONENTS</button>
+    <button class="btn" id="rMenu">MENU</button>
+  </div>
+</section>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="hTop">
+    <div class="mapbox"><canvas id="mini" aria-label="Track map"></canvas><div class="sc"><span>Score</span><b id="hScore">0</b></div></div>
+    <div id="hCenter"><div class="big pos" id="hPos">1/4</div><div class="bar"><i id="hFill"></i><div id="hMarks"></div></div><div class="lbl" id="hDist"></div></div>
+    <div id="stand" aria-label="Live positions"></div>
+  </div>
+  <div id="hMid"><div id="hDrift">0</div><div id="hMult"></div><div id="hPop"></div><div id="hMsg"></div></div>
+  <div id="count"></div>
+  <div id="hBot">
+    <div class="pad" id="padL"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></div>
+    <div class="spd"><div class="big" id="hKmh">0</div><div class="lbl">km/h</div></div>
+    <div class="pad" id="padR"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></div>
+  </div>
+  <div id="hBtns"><button class="ib" id="bReset" aria-label="Reset car">↺</button><button class="ib" id="bPause" aria-label="Pause">❚❚</button><button class="ib" id="bCam" aria-label="Change camera (C)" title="Action camera"><span class="hornI" style="font-size:20px">🎥</span></button><button class="ib" id="bLights" aria-label="Headlights on/off (L)"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 5c4 0 7 3 7 7s-3 7-7 7c-1.5 0-2-1-2-2V7c0-1 .5-2 2-2z" fill="currentColor" stroke="none"/><path d="M3 8h5M3 12h5M3 16h5"/></svg></button><button class="ib horn" id="bHorn" aria-label="Horn (hold, H)"><span class="hornI">📯</span></button></div>
+</div>
+<div id="pause" class="modal"><div class="panel"><h2>Paused</h2><button class="btn primary" id="bResume">RESUME</button><button class="btn" id="bQuit">QUIT TO MENU</button></div></div>
+<div id="toast"></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
