@@ -1,16 +1,42 @@
-// Synthesised car sounds (Web Audio): engine with gear changes, tyre screech, gravel, impacts, beeps.
-// No sound files needed.
+// Car sounds (Web Audio): engine with gear changes, tyre screech, gravel, impacts, beeps, horn.
+// Everything is synthesised, but recorded files in public/sounds/ take over when present:
+//   sounds/drift.mp3 – tyre screech, looped while sliding (a 2–5 s seamless loop works best)
+//   sounds/horn.mp3  – car horn, looped while the horn button is held (the middle part loops)
 export class Sfx {
-  constructor(){ this.ctx = null; this.on = true; this.ready = false; }
+  constructor(){ this.ctx = null; this.on = true; this.ready = false; this.exhaust = 'stock'; }
+  // exhaust changes the engine's character: sport = deeper and louder, straight pipe = raw, loud, pops on shifts
+  setExhaust(type){ this.exhaust = type || 'stock'; }
 
   // must be called from a tap/click (mobile browsers only allow audio after a user gesture)
   unlock(){
+    // iPhone: play through the silent switch like a game/video would (iOS 17+), instead of being muted
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
     if (!this.ctx){
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       try { this.ctx = new AC(); } catch(e){ return; }
       this.build();
+      // older iOS / Telegram web views wake audio up only after a sound starts inside a tap
+      const kick = () => { if (!this.ctx) return; if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+        try { const s = this.ctx.createBufferSource(); s.buffer = this.ctx.createBuffer(1, 1, 22050); s.connect(this.ctx.destination); s.start(0); } catch(e){} };
+      ['touchend', 'click', 'keydown'].forEach(t => addEventListener(t, kick, {capture:true, passive:true}));
+      kick();
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+  // recorded sounds (optional): decoded once, used instead of the synthesised ones
+  loadSamples(){
+    this.samples = {};
+    for (const name of ['drift', 'horn']){
+      fetch('sounds/' + name + '.mp3').then(r => r.ok ? r.arrayBuffer() : null).then(buf => {
+        if (!buf) return;
+        this.ctx.decodeAudioData(buf, b => { this.samples[name] = b; if (name === 'drift') this.useDriftSample(b); }, () => {});
+      }).catch(() => {});
+    }
+  }
+  useDriftSample(b){
+    const c = this.ctx, mk = (out, level) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; const g = c.createGain(); g.gain.value = level; s.connect(g); g.connect(out); s.start(); return s; };
+    this.sMix.disconnect(); this.oMix.disconnect();        // the recording replaces the synthesised screech
+    this.sSrc = mk(this.sGain, 2.6); this.oSrc = mk(this.oGain, 2.4);
   }
   setOn(v){ this.on = v; if (this.master) this.master.gain.setTargetAtTime(v ? 0.9 : 0, this.ctx.currentTime, 0.05); }
 
@@ -48,12 +74,12 @@ export class Sfx {
     this.sF2 = c.createBiquadFilter(); this.sF2.type = 'bandpass'; this.sF2.Q.value = 14; this.sF2.frequency.value = 2900;
     const sF2g = c.createGain(); sF2g.gain.value = 0.55;
     const sn = loop(); sn.connect(this.sF1); sn.connect(this.sF2); this.sF2.connect(sF2g);
-    const sMix = c.createGain(); sMix.gain.value = 2.2; this.sF1.connect(sMix); sF2g.connect(sMix); sMix.connect(this.sGain); this.sGain.connect(this.master);
+    const sMix = this.sMix = c.createGain(); sMix.gain.value = 2.2; this.sF1.connect(sMix); sF2g.connect(sMix); sMix.connect(this.sGain); this.sGain.connect(this.master);
 
     // other cars' screech (quieter, lower)
     this.oGain = c.createGain(); this.oGain.gain.value = 0;
     const oF = c.createBiquadFilter(); oF.type = 'bandpass'; oF.Q.value = 8; oF.frequency.value = 1500;
-    const on = loop(); on.connect(oF); const oMix = c.createGain(); oMix.gain.value = 2; oF.connect(oMix); oMix.connect(this.oGain); this.oGain.connect(this.master);
+    const on = loop(); on.connect(oF); const oMix = this.oMix = c.createGain(); oMix.gain.value = 2; oF.connect(oMix); oMix.connect(this.oGain); this.oGain.connect(this.master);
 
     // gravel / grass rumble when off the road
     this.gGain = c.createGain(); this.gGain.gain.value = 0;
@@ -67,6 +93,7 @@ export class Sfx {
 
     this.gearUntil = 0; this.lastGear = 1; this.t = 0;
     this.ready = true;
+    this.loadSamples();
     document.addEventListener('visibilitychange', () => { if (!this.ctx) return; if (document.hidden) this.ctx.suspend(); else this.ctx.resume(); });
   }
 
@@ -87,14 +114,17 @@ export class Sfx {
     const f = 48 + rpm*150;
     this.eA.frequency.setTargetAtTime(f, now, k); this.eB.frequency.setTargetAtTime(f, now, k); this.eSub.frequency.setTargetAtTime(f/2, now, k);
     this.lfo.frequency.setTargetAtTime(14 + rpm*30, now, k);
-    this.eFilter.frequency.setTargetAtTime(300 + rpm*1700, now, k);
-    this.eGain.gain.setTargetAtTime(shifting ? 0.05 : 0.11 + rpm*0.07, now, shifting ? 0.02 : k);
+    const ex = this.exhaust, open = ex === 'straight' ? 1.5 : ex === 'sport' ? 1.2 : 1, loud = ex === 'straight' ? 1.45 : ex === 'sport' ? 1.2 : 1;
+    this.eFilter.frequency.setTargetAtTime((300 + rpm*1700)*open, now, k);
+    this.eGain.gain.setTargetAtTime((shifting ? 0.05 : 0.11 + rpm*0.07)*loud, now, shifting ? 0.02 : k);
+    if (g !== this.popGear){ if (ex !== 'stock' && this.popGear && g > this.popGear) this.pop(ex === 'straight' ? 3 : 1); this.popGear = g; }
 
     const sc = slipping && !off ? Math.min(1, (Math.abs(slip) - 0.15)*1.6)*Math.min(1, spd/16) : 0;
     this.sGain.gain.setTargetAtTime(sc*0.32, now, 0.05);
     const wob = Math.sin(now*23)*60 + Math.sin(now*7.3)*90;
     this.sF1.frequency.setTargetAtTime(1500 + Math.abs(slip)*700 + wob, now, 0.04);
     this.sF2.frequency.setTargetAtTime(2700 + Math.abs(slip)*500 - wob, now, 0.04);
+    if (this.sSrc) this.sSrc.playbackRate.setTargetAtTime(0.9 + Math.min(0.35, Math.abs(slip)*0.3) + Math.min(0.1, spd/400), now, 0.1);
     this.oGain.gain.setTargetAtTime(Math.min(1, othersScreech)*0.12, now, 0.08);
     this.gGain.gain.setTargetAtTime(off ? Math.min(0.35, spd/40) : 0, now, 0.08);
     this.wGain.gain.setTargetAtTime(Math.min(0.08, spd*spd/16000), now, 0.2);
@@ -117,6 +147,24 @@ export class Sfx {
     const now = this.ctx.currentTime;
     [this.eA, this.eB].forEach(o => { o.frequency.cancelScheduledValues(now); o.frequency.setValueAtTime(o.frequency.value, now); o.frequency.linearRampToValueAtTime(150, now + 0.15); o.frequency.linearRampToValueAtTime(50, now + 0.6); });
   }
+  // garage: a full rev up and back down, with pops from louder exhausts
+  garageRev(){
+    if (!this.ready) return;
+    const c = this.ctx, now = c.currentTime, ex = this.exhaust, open = ex === 'straight' ? 1.5 : ex === 'sport' ? 1.2 : 1, loud = ex === 'straight' ? 1.5 : ex === 'sport' ? 1.25 : 1;
+    [this.eA, this.eB, this.eSub].forEach((o, i) => { const d = i === 2 ? 0.5 : 1; o.frequency.cancelScheduledValues(now); o.frequency.setValueAtTime(52*d, now); o.frequency.linearRampToValueAtTime(205*d, now + 0.55); o.frequency.setTargetAtTime(50*d, now + 0.7, 0.35); });
+    this.eFilter.frequency.cancelScheduledValues(now); this.eFilter.frequency.setValueAtTime(400*open, now); this.eFilter.frequency.linearRampToValueAtTime(2300*open, now + 0.55); this.eFilter.frequency.setTargetAtTime(380*open, now + 0.7, 0.35);
+    this.eGain.gain.cancelScheduledValues(now); this.eGain.gain.setValueAtTime(0.08*loud, now); this.eGain.gain.linearRampToValueAtTime(0.2*loud, now + 0.5); this.eGain.gain.setTargetAtTime(0.0001, now + 0.8, 0.45);
+    if (ex !== 'stock') setTimeout(() => this.pop(ex === 'straight' ? 4 : 2), 700);
+  }
+  // exhaust pops / backfire crackle
+  pop(n){
+    if (!this.ready) return;
+    const c = this.ctx;
+    for (let k = 0; k < n; k++){ const now = c.currentTime + k*0.07 + Math.random()*0.04, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = this.noiseBuf; f.type = 'bandpass'; f.frequency.value = 600 + Math.random()*500; f.Q.value = 1.2;
+      g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.5, now + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+      s.connect(f); f.connect(g); g.connect(this.master); s.start(now, Math.random()); s.stop(now + 0.08); }
+  }
   hit(strength){
     if (!this.ready) return;
     const c = this.ctx, now = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
@@ -134,28 +182,69 @@ export class Sfx {
     this.horns = this.horns || new Map();
     if (this.horns.has(key)){ this.hornAt(key, vol, pan); return; }
     const c = this.ctx, now = c.currentTime, out = c.createGain(), p = c.createStereoPanner ? c.createStereoPanner() : null;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900*pitch; bp.Q.value = 1.4;
-    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
-    const oscs = [415, 523].map(f => { const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f*pitch; o.connect(bp); o.start(now); return o; });
-    bp.connect(lp); lp.connect(out); if (p){ p.pan.value = pan; out.connect(p); p.connect(this.master); } else out.connect(this.master);
-    out.gain.setValueAtTime(0.0001, now); out.gain.exponentialRampToValueAtTime(Math.max(0.001, 0.32*vol), now + 0.02);
-    const h = {out, p, oscs, until:now + 4};   // a held horn never sounds longer than 4 s
+    let oscs, level = 0.32;
+    const hs = this.samples && this.samples.horn;
+    if (hs){
+      // recorded horn: plays from the start, then loops its middle while held; each driver a little higher or lower
+      const s = c.createBufferSource(); s.buffer = hs; s.playbackRate.value = pitch;
+      if (hs.duration > 0.6){ s.loop = true; s.loopStart = hs.duration*0.3; s.loopEnd = hs.duration*0.75; }
+      s.connect(out); s.start(now); oscs = [s]; level = 0.9;
+    } else {
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900*pitch; bp.Q.value = 1.4;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+      oscs = [415, 523].map(f => { const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f*pitch; o.connect(bp); o.start(now); return o; });
+      bp.connect(lp); lp.connect(out);
+    }
+    if (p){ p.pan.value = pan; out.connect(p); p.connect(this.master); } else out.connect(this.master);
+    out.gain.setValueAtTime(0.0001, now); out.gain.exponentialRampToValueAtTime(Math.max(0.001, level*vol), now + 0.02);
+    const h = {out, p, oscs, level, until:now + 4};   // a held horn never sounds longer than 4 s
     this.horns.set(key, h);
     h.timer = setTimeout(() => this.hornOff(key), 4000);
   }
   hornAt(key, vol, pan){
     const h = this.horns && this.horns.get(key); if (!h) return;
     const now = this.ctx.currentTime;
-    h.out.gain.setTargetAtTime(Math.max(0.0001, 0.32*vol), now, 0.05); if (h.p) h.p.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), now, 0.05);
+    h.out.gain.setTargetAtTime(Math.max(0.0001, h.level*vol), now, 0.05); if (h.p) h.p.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), now, 0.05);
   }
   hornOff(key){
     const h = this.horns && this.horns.get(key); if (!h) return;
     this.horns.delete(key); clearTimeout(h.timer);
     const now = this.ctx.currentTime;
     h.out.gain.cancelScheduledValues(now); h.out.gain.setTargetAtTime(0.0001, now, 0.03);
-    h.oscs.forEach(o => o.stop(now + 0.2));
+    h.oscs.forEach(o => { try { o.stop(now + 0.2); } catch(e){} });
   }
   hornsOff(){ if (this.horns) [...this.horns.keys()].forEach(k => this.hornOff(k)); }
+  // walkie-talkie squelch: a short burst of static and a chirp, when someone starts or stops talking
+  radioBeep(on){
+    if (!this.ready) return;
+    const c = this.ctx, now = c.currentTime;
+    const n = c.createBufferSource(); n.buffer = this.noiseBuf; const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 2200; nf.Q.value = 0.8;
+    const ng = c.createGain(); ng.gain.setValueAtTime(0.0001, now); ng.gain.exponentialRampToValueAtTime(0.18, now + 0.01); ng.gain.exponentialRampToValueAtTime(0.0001, now + (on ? 0.09 : 0.16));
+    n.connect(nf); nf.connect(ng); ng.connect(this.master); n.start(now, Math.random()); n.stop(now + 0.2);
+    const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(on ? 1400 : 1000, now + 0.05); o.frequency.linearRampToValueAtTime(on ? 1800 : 700, now + 0.13);
+    const og = c.createGain(); og.gain.setValueAtTime(0.0001, now + 0.05); og.gain.exponentialRampToValueAtTime(0.12, now + 0.06); og.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    o.connect(og); og.connect(this.master); o.start(now + 0.05); o.stop(now + 0.16);
+  }
+  // nitro: a rising whoosh
+  nitro(){
+    if (!this.ready) return;
+    const c = this.ctx, now = c.currentTime, n = c.createBufferSource(); n.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(400, now); f.frequency.exponentialRampToValueAtTime(2600, now + 0.5);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.35, now + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+    n.connect(f); f.connect(g); g.connect(this.master); n.start(now, Math.random()); n.stop(now + 0.75);
+  }
+  // police siren: a wailing tone, louder the closer the police are (0 = off)
+  siren(vol){
+    if (!this.ready) return;
+    const c = this.ctx, now = c.currentTime;
+    if (!this.sir){ if (!vol) return;
+      const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = 900;
+      const lfo = c.createOscillator(); lfo.frequency.value = 0.55; const lg = c.createGain(); lg.gain.value = 380; lfo.connect(lg); lg.connect(o.frequency);
+      const g = c.createGain(); g.gain.value = 0; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 0.7;
+      o.connect(f); f.connect(g); g.connect(this.master); o.start(); lfo.start(); this.sir = {o, lfo, g}; }
+    this.sir.g.gain.setTargetAtTime(Math.max(0, Math.min(1, vol))*0.16, now, 0.15);
+    if (!vol){ const s = this.sir; this.sir = null; setTimeout(() => { try { s.o.stop(); s.lfo.stop(); } catch(e){} }, 600); }
+  }
   beep(high){
     if (!this.ready) return;
     const c = this.ctx, now = c.currentTime, o = c.createOscillator(), g = c.createGain();

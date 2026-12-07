@@ -100,8 +100,6 @@ h2{font-family:'Russo One',sans-serif;font-weight:400;font-size:26px;line-height
 #hBtns{position:absolute;right:12px;top:calc(var(--top) + 196px);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
 .ib{width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.14);font-size:18px}
 .ib svg{display:block;margin:auto}
-#bLights{color:#ffe6a8;box-shadow:0 0 14px rgba(255,220,150,.35)}#bLights.off{color:rgba(255,255,255,.45);box-shadow:none}
-.ib.horn{width:56px;height:56px;border-radius:50%;margin-top:6px;touch-action:none;-webkit-user-select:none;user-select:none}.ib.horn.on{background:rgba(255,196,60,.55);transform:scale(.94)}
 .modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(10,8,20,.6);z-index:20}
 .modal.on{display:flex}
 #toast{position:fixed;left:50%;bottom:calc(var(--bot) + 90px);transform:translateX(-50%);background:#241c3a;border:1px solid var(--line);padding:10px 16px;border-radius:12px;z-index:60;opacity:0;transition:opacity .25s;pointer-events:none;max-width:90vw;text-align:center}
@@ -159,3 +157,101 @@ details.credit[open]{max-height:28vh;overflow-y:auto}
   #s-garage .arrow.right{right:calc(min(360px,36vw) + 30px)}
   #s-garage .arrow{top:46%}
 }
+
+/* race buttons with picture icons (camera, headlights, horn, walkie-talkie) */
+.ib.icon{width:52px;height:52px;padding:0;background:none;border-radius:14px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:transform .08s,filter .15s}
+.ib.icon img{width:100%;height:100%;display:block;pointer-events:none;-webkit-user-drag:none}
+.ib.icon.hold{width:58px;height:58px}
+.ib.icon:active,.ib.icon.on{transform:scale(.92);filter:brightness(1.35) drop-shadow(0 0 10px rgba(60,200,255,.9))}
+#bLights.off{filter:grayscale(1) brightness(.6);opacity:.7}
+#bTalk.on{animation:talkPulse .9s ease-in-out infinite}
+@keyframes talkPulse{50%{filter:brightness(1.6) drop-shadow(0 0 16px rgba(60,200,255,1))}}
+/* who is talking on the walkie-talkie */
+.st.talk{border-color:#3cc8ff;box-shadow:0 0 12px rgba(60,200,255,.7)}
+.st.talk .nm::after{content:' 📻';animation:talkPulse .9s ease-in-out infinite}
+#hIcons{display:flex;flex-direction:column;gap:8px;align-items:center}
+@media (min-aspect-ratio:1/1){
+  #hIcons{position:fixed;right:104px;bottom:calc(var(--bot) + 14px);flex-direction:row;align-items:flex-end;gap:10px}
+  .ib.icon,.ib.icon.hold{width:50px;height:50px}
+}
+
+/* ---------- drift chain, bonuses ---------- */
+#hChainBox{width:150px;height:5px;margin:2px auto 4px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+#hChain{height:100%;background:linear-gradient(90deg,#ffd84a,#ff8a2a);transform:scaleX(0);transform-origin:left;transition:transform .1s linear}
+#hBonus{font:15px 'Russo One',sans-serif;color:#5fe0ff;opacity:0;text-shadow:0 0 10px rgba(60,200,255,.8)}
+#hBonus.show{animation:pop 1.1s ease-out forwards}
+/* ---------- nitro & handbrake ---------- */
+.rbtn{position:absolute;width:70px;height:70px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;color:#fff;border:2px solid rgba(255,255,255,.25);background:rgba(10,12,30,.55)}
+.rbtn b{font:17px 'Russo One',sans-serif;line-height:1}.rbtn small{font-size:7.5px;letter-spacing:.5px;opacity:.75}
+.rbtn.held{transform:scale(.93)}
+#bHand{left:18px;bottom:calc(var(--bot) + 84px)}
+#bHand.held{background:rgba(255,80,60,.45);border-color:#ff6b5a}
+#bNitro{right:18px;bottom:calc(var(--bot) + 84px);--n:0;border:none;
+  background:radial-gradient(circle,rgba(10,12,30,.85) 58%,transparent 60%),conic-gradient(#3cc8ff calc(var(--n)*360deg),rgba(255,255,255,.14) 0)}
+#bNitro.full{box-shadow:0 0 16px rgba(60,200,255,.85)}
+#bNitro.on{box-shadow:0 0 22px rgba(60,200,255,1);transform:scale(.95)}
+/* ---------- steering wheel ---------- */
+#wheel{position:absolute;left:14px;bottom:calc(var(--bot) + 6px);width:132px;height:132px;display:none;pointer-events:auto;touch-action:none;border-radius:50%;background:rgba(10,12,30,.35)}
+#wheel .rim{width:100%;height:100%;transition:transform .03s}
+#wheel.held{background:rgba(255,216,74,.12)}
+/* control modes */
+body[data-ctrl=wheel] #wheel{display:block}
+body[data-ctrl=wheel] #padL,body[data-ctrl=wheel] #padR,body[data-ctrl=tilt] #padL,body[data-ctrl=tilt] #padR{visibility:hidden}
+body[data-ctrl=wheel] #bHand{left:auto;right:96px;bottom:calc(var(--bot) + 10px)}
+body[data-ctrl=wheel] #bNitro{bottom:calc(var(--bot) + 10px)}
+body[data-ctrl=tilt] #bHand{bottom:calc(var(--bot) + 10px)}
+body[data-ctrl=tilt] #bNitro{bottom:calc(var(--bot) + 10px)}
+@media (min-aspect-ratio:1/1){
+  body[data-ctrl=wheel] #hIcons{right:184px}
+  body[data-ctrl=wheel] #bHand{right:96px}
+}
+@media (max-aspect-ratio:1/1){ body[data-ctrl=wheel] #bHand{bottom:calc(var(--bot) + 90px);right:18px} }
+@media (min-aspect-ratio:1/1){
+  #hBtns{right:auto;left:12px;top:calc(var(--top) + 138px);flex-direction:row}
+  #hBtns #hIcons{flex-direction:row}
+  body[data-ctrl=wheel] #hIcons{right:16px;bottom:calc(var(--bot) + 92px)}
+}
+
+/* ---------- garage: rarity, tabs, parts ---------- */
+.rar{display:inline-block;font:700 10px/1 system-ui,sans-serif;letter-spacing:1.5px;text-transform:uppercase;padding:4px 9px;border-radius:10px;border:1px solid currentColor;margin-bottom:4px;background:rgba(0,0,0,.35)}
+.gtools{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:6px;pointer-events:auto;flex-wrap:wrap}
+.gtools .chip{font-size:12px;padding:6px 10px}.gtools .chip.on{background:rgba(255,216,74,.25);color:var(--y)}
+.tabs{display:flex;gap:4px;background:rgba(255,255,255,.06);border-radius:12px;padding:3px}
+.tabs button{flex:1;padding:8px 4px;border-radius:9px;font-weight:700;font-size:13px;color:rgba(255,255,255,.65)}
+.tabs button.on{background:rgba(255,216,74,.2);color:var(--y)}
+.part{margin:2px 0 8px}.part .lbl{margin-bottom:4px}
+.opts{display:flex;flex-wrap:wrap;gap:5px}
+.opt{padding:6px 9px;border-radius:10px;font-size:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);display:inline-flex;gap:4px;align-items:center}
+.opt.sel{border-color:var(--y);background:rgba(255,216,74,.18);color:var(--y)}
+.opt.try{border-color:#3cc8ff;background:rgba(60,200,255,.16)}
+.opt .coin{width:11px;height:11px}
+/* ---------- menu: modes, scrolling maps, weather ---------- */
+.modes,.weathers{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.modes::-webkit-scrollbar,.weathers::-webkit-scrollbar,.maps::-webkit-scrollbar{display:none}
+.mode{flex:none;padding:8px 11px;border-radius:12px;font-weight:700;font-size:13px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);white-space:nowrap}
+.mode.sel{border-color:var(--y);background:rgba(255,216,74,.18);color:var(--y)}
+#modeDesc{min-height:16px;margin-top:-2px}
+.maps{display:flex!important;overflow-x:auto;scrollbar-width:none;gap:6px;-webkit-overflow-scrolling:touch}
+.maps .map{flex:none;width:104px}
+.wx{flex:none;padding:6px 10px;border-radius:10px;font-size:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+.wx.sel{border-color:#3cc8ff;background:rgba(60,200,255,.16);color:#bfefff}
+/* ---------- mode HUD line ---------- */
+#hRule{font:16px 'Russo One',sans-serif;color:#fff;margin-top:2px;min-height:18px;letter-spacing:.5px}
+#hRule .bad{color:#ff6b6b}#hRule .good{color:#7be38b}#hRule .cop{color:#ff4a4a}
+#hRule .meter{display:inline-block;width:90px;height:8px;border-radius:4px;background:rgba(255,255,255,.15);vertical-align:middle;overflow:hidden;margin-left:6px}
+#hRule .meter i{display:block;height:100%;background:linear-gradient(90deg,#3c7aff,#ff3a3a)}
+/* ---------- replay & photo mode ---------- */
+#replayUI,#photoUI{position:fixed;inset:0;z-index:6;pointer-events:none;display:none}
+#replayUI.on,#photoUI.on{display:block}
+#replayUI .rtop{position:absolute;top:calc(var(--top) + 8px);left:10px;right:10px;display:flex;gap:6px;align-items:center;pointer-events:auto}
+#replayUI .rlabel{flex:1;text-align:center;font:18px 'Russo One',sans-serif;color:#ff4a4a;letter-spacing:2px;animation:blink 1.2s steps(2) infinite}
+@keyframes blink{50%{opacity:.35}}
+#replayUI .rbar{position:absolute;left:12px;right:12px;bottom:calc(var(--bot) + 12px);display:flex;gap:10px;align-items:center;pointer-events:auto}
+#rpSeek{flex:1;accent-color:#ffd84a}
+#photoUI{pointer-events:none}
+#photoUI #phBack{position:absolute;top:calc(var(--top) + 8px);left:10px;pointer-events:auto}
+#photoUI span{position:absolute;top:calc(var(--top) + 18px);left:0;right:0;text-align:center}
+#photoUI #phShot{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--bot) + 16px);width:auto;padding:12px 24px;pointer-events:auto}
+#photoView{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px}
+#photoView.on{display:flex}#photoView img{max-width:100%;max-height:80vh;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+.gtools .gHint{flex-basis:100%;text-align:center}

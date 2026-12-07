@@ -9,14 +9,16 @@ import { fileURLToPath } from 'node:url';
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_PLAYERS = 6;
-const MAPS = ['spring', 'summer', 'autumn', 'winter'];
+const MAPS = ['spring', 'summer', 'autumn', 'winter', 'city', 'tokyo', 'factory', 'coast', 'volcano', 'parking'];
+const WEATHERS = ['auto', 'clear', 'rain', 'fog', 'snow'];
+const KIT_OK = /^[0-9.]{0,40}$/;
 const TICK_MS = 50;              // 20 snapshots per second
 const FINISH_GRACE_MS = 40000;   // others get 40 s after the first finisher
 const RACE_LIMIT_MS = 5 * 60000;
 const MATCH_WAIT_MS = 8000;      // once 2 drivers are searching, wait this long for more (up to 6)
 
 // ---------- static files ----------
-const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8',
+const MIME = { '.mp3':'audio/mpeg', '.ogg':'audio/ogg', '.wav':'audio/wav', '.m4a':'audio/mp4', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8',
   '.json':'application/json', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.ico':'image/x-icon', '.webp':'image/webp' };
 
 const server = http.createServer((req, res) => {
@@ -64,11 +66,11 @@ class Conn {
       if (op === 0x8) return this.close();
       if (op === 0x9){ this.frame(0xA, payload); continue; }
       if (op === 0xA) continue;
-      if (op === 0x1 || op === 0x0){
-        if (op === 0x1) this.frags = [];
+      if (op === 0x1 || op === 0x2 || op === 0x0){
+        if (op !== 0x0){ this.frags = []; this.fragBin = op === 0x2; }
         if (!this.frags) continue;
         this.frags.push(payload);
-        if (fin){ const msg = Buffer.concat(this.frags).toString('utf8'); this.frags = null; this.onText(msg); }
+        if (fin){ const msg = Buffer.concat(this.frags); this.frags = null; if (this.fragBin) this.onBinary(msg); else this.onText(msg.toString('utf8')); }
       }
     }
   }
@@ -83,6 +85,7 @@ class Conn {
   send(obj){ this.frame(0x1, Buffer.from(JSON.stringify(obj))); }
   close(){ if (!this.closed){ try { this.frame(0x8, Buffer.alloc(0)); } catch(e){} } this.s.destroy(); this.onClose(); }
   onText(){}
+  onBinary(){}
   onGone(){}
   onClose(){ if (this.closed) return; this.closed = true; this.onGone(); }
 }
@@ -111,8 +114,8 @@ function makeCode(){
 }
 
 function roomInfo(r){
-  return { t:'room', code:r.code, host:r.host, map:r.map, status:r.status, isPublic:r.isPublic,
-    players:[...r.players.values()].map(p => ({id:p.id, name:p.name, car:p.car, color:p.color, photo:p.photo})) };
+  return { t:'room', code:r.code, host:r.host, map:r.map, weather:r.weather || 'auto', status:r.status, isPublic:r.isPublic,
+    players:[...r.players.values()].map(p => ({id:p.id, name:p.name, car:p.car, color:p.color, photo:p.photo, kit:p.kit || ''})) };
 }
 function broadcast(r, obj, except){ const s = Buffer.from(JSON.stringify(obj)); for (const p of r.players.values()) if (p !== except) p.conn.frame(0x1, s); }
 // a player may send at most 8 horn/lights messages per second (stops spam from flooding the room)
@@ -140,7 +143,7 @@ function startRace(r){
   r.status = 'racing'; r.firstFinish = 0; r.startedAt = Date.now();
   const grid = [...r.players.keys()].sort(() => Math.random() - 0.5);
   for (const p of r.players.values()){ p.state = null; p.finished = false; p.score = 0; p.time = 0; }
-  broadcast(r, {t:'start', map:r.map, grid, in:3500});
+  broadcast(r, {t:'start', map:r.map, weather:r.weather || 'auto', grid, in:3500});
   broadcast(r, roomInfo(r));
   clearTimeout(r.timer);
   r.timer = setTimeout(() => endRace(r), RACE_LIMIT_MS + 3500);
@@ -202,6 +205,15 @@ function newPlayer(conn){
   const p = {id:nextId++, conn, name:'Driver', car:'hachi', color:0xffffff, photo:'', room:null, state:null, finished:false, score:0};
   conn.send({t:'welcome', id:p.id});
   conn.onGone = () => leaveRoom(p);
+  // walkie-talkie: voice frames (binary) go to everyone else in the same race, tagged with the speaker's id.
+  // Up to 30 frames a second and 4 KB a frame per player; anything more is dropped.
+  conn.onBinary = buf => {
+    const r = p.room;
+    if (!r || r.status !== 'racing' || buf.length < 2 || buf.length > 4096) return;
+    const now = Date.now(); if (now - (p.vAt || 0) > 1000){ p.vAt = now; p.vN = 0; } if (++p.vN > 30) return;
+    const out = Buffer.alloc(buf.length + 4); out.writeUInt32BE(p.id >>> 0, 0); buf.copy(out, 4);
+    for (const q of r.players.values()) if (q !== p) q.conn.frame(0x2, out);
+  };
   conn.onText = text => {
     let m; try { m = JSON.parse(text); } catch(e){ return; }
     if (!m || typeof m.t !== 'string') return;
@@ -213,6 +225,7 @@ function newPlayer(conn){
         p.color = Math.max(0, Math.min(0xffffff, Math.floor(num(m.color, 0xffffff))));
         // Telegram profile photo: only https links on Telegram's own hosts are passed on to other players
         p.photo = typeof m.photo === 'string' && m.photo.length < 300 && PHOTO_OK.test(m.photo) ? m.photo : '';
+        p.kit = typeof m.kit === 'string' && KIT_OK.test(m.kit) ? m.kit : '';     // fitted car parts (option numbers)
         if (r && r.status === 'lobby') broadcast(r, roomInfo(r));
         break;
       case 'create': {
@@ -231,10 +244,11 @@ function newPlayer(conn){
       case 'find': enqueue(p); break;
       case 'cancel': unqueue(p); p.conn.send({t:'searching', n:0, cancelled:true}); break;
       case 'leave': leaveRoom(p); p.conn.send({t:'room', code:null}); break;
-      case 'map': if (r && r.host === p.id && r.status === 'lobby' && MAPS.includes(m.map)){ r.map = m.map; broadcast(r, roomInfo(r)); } break;
+      case 'map': if (r && r.host === p.id && r.status === 'lobby' && MAPS.includes(m.map)){ r.map = m.map; if (WEATHERS.includes(m.weather)) r.weather = m.weather; broadcast(r, roomInfo(r)); } break;
       case 'start': if (r && r.host === p.id && r.status === 'lobby') startRace(r); break;
       case 'chat': if (r) broadcast(r, {t:'chat', id:p.id, text:clean(m.text, 80)}); break;
       case 'horn': if (r && r.status === 'racing' && (!m.on || allow(p))) broadcast(r, {t:'horn', id:p.id, on:!!m.on}, p); break;
+      case 'talk': if (r && r.status === 'racing' && (!m.on || allow(p))) broadcast(r, {t:'talk', id:p.id, on:!!m.on}, p); break;
       case 'lights': if (r && r.status === 'racing' && allow(p)){ p.lights = !!m.on; broadcast(r, {t:'lights', id:p.id, on:p.lights}, p); } break;
       case 's': // live car state
         if (r && r.status === 'racing' && Array.isArray(m.d) && m.d.length === 8){

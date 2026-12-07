@@ -2,7 +2,7 @@
 // so progress follows the player between devices, with localStorage as a fallback.
 const KEY = 'nightdrift-save-v1';
 const tg = () => window.Telegram && window.Telegram.WebApp;
-const DEF = () => ({coins:800, owned:['hachi'], sel:'hachi', paint:{}, up:{}, name:'', quality:'high', cam:'action', sound:true, best:0, ts:0});
+const DEF = () => ({coins:800, owned:['hachi'], sel:'hachi', paint:{}, up:{}, parts:{}, pown:{}, rec:{}, mode:'race', weather:'auto', name:'', quality:'high', cam:'action', ctrl:'buttons', sound:true, best:0, ts:0});
 
 export const save = DEF();
 

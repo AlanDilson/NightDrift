@@ -53,31 +53,47 @@ export function ground(c, track, i){
   c.roll = Math.max(-0.16, Math.min(0.16, Math.atan(cross*Math.cos(rel) - slope*Math.sin(rel))));
 }
 
-// returns {wall:boolean}
-export function step(c, input, hand, dt, track, t, frozen){
-  const ev = {wall:false};
+// returns {wall, spin, railGap}
+//  hand  – handbrake: kicks the rear out (starts a drift at lower speed, bigger angle), scrubs speed
+//  boost – nitro: higher top speed and much stronger acceleration
+export function step(c, input, hand, dt, track, t, frozen, boost){
+  const ev = {wall:false, spin:false, railGap:Infinity};
+  const prevSteer = c.steer;
   c.steer += (input - c.steer)*Math.min(1, dt*9);
   c.steerVis = -c.steer*0.4;
   if (frozen){ c.spd = 0; return ev; }
 
-  if (!c.drifting && (Math.abs(c.steer) > 0.6 || hand) && c.spd > 15){ c.drifting = true; c.h -= Math.sign(c.steer || 1)*0.12; }
+  // drift entry: hard steer, handbrake, or a quick flick from one side to the other (feint / Scandinavian flick)
+  c.flickT = Math.max(0, (c.flickT || 0) - dt);
+  if (Math.abs(prevSteer) > 0.45 && Math.sign(input) !== Math.sign(prevSteer) && Math.abs(input) > 0.5) c.flickT = 0.35;
+  if (!c.drifting && c.spd > (hand ? 11 : 15) && (Math.abs(c.steer) > 0.6 || hand || (c.flickT > 0 && Math.abs(c.steer) > 0.3))){
+    c.drifting = true; c.h -= Math.sign(c.steer || 1)*(hand ? 0.2 : c.flickT > 0 ? 0.17 : 0.12);
+  }
   const slip = wrapA(c.h - c.va); c.slip = slip;
   if (c.drifting && Math.abs(slip) < 0.1 && Math.abs(c.steer) < 0.3) c.drifting = false;
   if (c.spd < 9) c.drifting = false;
 
-  c.h -= c.steer*(c.drifting ? t.dTurn : t.turn)*Math.min(1, c.spd/9)*dt;
-  const grip = c.drifting ? (hand ? t.dGrip*0.55 : t.dGrip) : t.grip;
+  // counter-steer: steering against the slide holds the angle steady and "catches" the car
+  const counter = c.drifting && Math.abs(slip) > 0.15 && Math.sign(c.steer) === Math.sign(slip) && Math.abs(c.steer) > 0.2;
+  c.h -= c.steer*(c.drifting ? t.dTurn*(counter ? 1.15 : 1) : t.turn)*Math.min(1, c.spd/9)*dt;
+  const gk = track.grip || 1;          // rain / snow
+  const grip = (c.drifting ? (hand ? t.dGrip*0.5 : counter ? t.dGrip*1.12 : t.dGrip) : t.grip)*gk;
   c.va += wrapA(c.h - c.va)*(1 - Math.exp(-grip*dt));
-  c.spd *= 1 - Math.abs(slip)*(c.drifting ? t.dLoss : 0.6)*dt;
+  // speed loss: a clean 20–50° slide keeps the most speed; tiny or huge angles scrub more
+  const a = Math.abs(slip), angLoss = !c.drifting ? 0.6 : (a < 0.35 ? 1 : a < 0.9 ? 0.78 : 1.5)*t.dLoss;
+  c.spd *= 1 - a*angLoss*dt;
   if (hand) c.spd *= 1 - 0.5*dt;
+  // holding the car over-rotated (past ~60°) for over a third of a second spins it out
+  c.overT = c.drifting && a > 1.05 ? (c.overT || 0) + dt : 0;
+  if (c.overT > 0.35 && c.spd > 8){ ev.spin = true; c.overT = 0; c.spd *= 0.45; c.va = c.h; c.drifting = false; c.slip = 0; }
 
   const P = track.P, N = track.N, T = track.T;
   c.idx = track.nearest(c.x, c.z, c.idx);
   let i = c.idx;
   const lat = (c.x - P[i].x)*N[i].x + (c.z - P[i].z)*N[i].z;
   c.off = Math.abs(lat) > (track.hw ? track.hw[i] : HALF) + 0.4;
-  const top = c.off ? 14 : t.top;
-  c.spd += t.accel*dt*(1 - c.spd/top);
+  const top = c.off ? 14 : t.top*(boost ? 1.25 : 1);
+  c.spd += t.accel*(boost ? 2.1 : 1)*dt*(1 - c.spd/top);
   if (c.off) c.spd *= 1 - 0.8*dt;
   if (c.idx >= track.M - 12) c.spd *= 1 - 3*dt;   // brake to a stop at the end of the road
   if (track.H) c.spd = Math.max(0, c.spd - 9.8*Math.sin(c.pitch)*0.45*dt);   // gravity: faster downhill, slower uphill
@@ -110,6 +126,12 @@ export function step(c, input, hand, dt, track, t, frozen){
     for (let pass = 0; pass < 3 && pushCorners(); pass++);   // settle after the turn
   }
 
+  // closest gap between a body corner and a guardrail (for "close to the wall" bonuses)
+  for (const [lx, lz] of CORNERS){
+    const x = c.x + Math.cos(c.h)*lx + Math.sin(c.h)*lz, z = c.z - Math.sin(c.h)*lx + Math.cos(c.h)*lz, j = c.idx;
+    const lat = (x - P[j].x)*N[j].x + (z - P[j].z)*N[j].z, rail = lat > 0 ? track.limL[j] : track.limR[j];
+    if (rail < HALF + 5) ev.railGap = Math.min(ev.railGap, rail - Math.abs(lat));
+  }
   ground(c, track, c.idx);
   // lap progress (unwrapped sample index)
   let d = c.idx - track.wrap(Math.round(c.prog)); if (d > track.M/2) d -= track.M; if (d < -track.M/2) d += track.M; c.prog += d;

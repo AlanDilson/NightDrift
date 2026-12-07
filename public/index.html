@@ -15,13 +15,16 @@
 
 <!-- MAIN MENU -->
 <section class="screen" id="s-menu">
-  <header class="topbar"><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div><div class="tools"><button class="chip" id="bDemo">▶ Demo</button><button class="chip" id="bSound" aria-label="Sound on or off">🔊</button><button class="chip" id="bQuality">Graphics: High</button></div></header>
+  <header class="topbar"><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div><div class="tools"><button class="chip" id="bDemo">▶ Demo</button><button class="chip bCtrl">🎮 Touch buttons</button><button class="chip" id="bSound" aria-label="Sound on or off">🔊</button><button class="chip" id="bQuality">Graphics: High</button></div></header>
   <div class="fill"></div>
   <div class="panel" id="mPanel">
     <h1 class="logo">NIGHT <b>DRIFT</b></h1>
     <div class="carline"><span id="menuCar">Kumo S</span> · <span class="dim" id="menuBest">Best 0</span></div>
+    <div class="modes" id="modes"></div>
+    <div class="dim small" id="modeDesc"></div>
     <div class="maps" id="mapsSolo"></div>
-    <button class="btn primary" id="bSolo">SOLO RACE</button>
+    <div class="weathers" id="weathers"></div>
+    <button class="btn primary" id="bSolo">START</button>
     <div class="row2">
       <button class="btn" id="bOnline">ONLINE <small>up to 6</small></button>
       <button class="btn" id="bGarage">GARAGE</button>
@@ -33,7 +36,8 @@
 <!-- GARAGE -->
 <section class="screen" id="s-garage">
   <header class="topbar"><button class="chip" data-back>‹ Back</button><div class="coins"><span class="coin"></span><b class="coinVal">0</b></div></header>
-  <div class="gtitle"><div class="big" id="gName">Kumo S</div><div class="dim" id="gDesc"></div></div>
+  <div class="gtitle"><span class="rar" id="gRar"></span><div class="big" id="gName">Hachi</div><div class="dim" id="gDesc"></div>
+    <div class="gtools"><button class="chip" id="gRev">🔊 Rev</button><button class="chip" id="gLights">💡 Lights</button><span class="dim small gHint">Drag to turn · pinch to zoom</span></div></div>
   <button class="arrow left" id="gPrev" aria-label="Previous car">‹</button>
   <button class="arrow right" id="gNext" aria-label="Next car">›</button>
   <div class="fill"></div>
@@ -42,10 +46,10 @@
     <div class="dim small" id="gNote"></div>
     <div id="gLocked"><button class="btn primary" id="gBuy">BUY</button></div>
     <div id="gOwned">
-      <div class="lbl">Paint</div>
-      <div class="paints" id="gPaints"></div>
-      <div class="lbl">Upgrades</div>
-      <div id="gUps"></div>
+      <div class="tabs" id="gTabs"><button data-tab="paint" class="on">Paint</button><button data-tab="parts">Parts</button><button data-tab="up">Upgrades</button></div>
+      <div class="tab" data-tab="paint"><div class="paints" id="gPaints"></div></div>
+      <div class="tab" data-tab="parts" hidden><div id="gParts"></div></div>
+      <div class="tab" data-tab="up" hidden><div id="gUps"></div></div>
       <button class="btn primary" id="gSelect">SELECT</button>
     </div>
   </div>
@@ -88,7 +92,7 @@
     <div class="lobbyhead"><div><div class="lbl">Room code</div><div class="code" id="lCode">----</div></div><button class="btn small" id="bInvite">Invite friends</button></div>
     <div class="players" id="lPlayers"></div>
     <div class="lbl">Map</div>
-    <div class="maps" id="mapsLobby"></div>
+    <div class="maps" id="mapsLobby"></div><div class="weathers" id="wxLobby"></div>
     <button class="btn primary" id="bStart">START RACE</button>
     <div class="dim small center" id="lWait"></div>
   </div>
@@ -101,6 +105,7 @@
     <h2 id="rTitle">Results</h2>
     <div id="rList"></div>
     <div class="earn"><span class="coin"></span>+<b id="rCoins">0</b> coins</div>
+    <button class="btn" id="rReplay">▶ WATCH REPLAY</button>
     <button class="btn primary" id="rAgain">RACE AGAIN</button>
     <button class="btn" id="rFind">FIND NEW OPPONENTS</button>
     <button class="btn" id="rMenu">MENU</button>
@@ -111,19 +116,25 @@
 <div id="hud">
   <div id="hTop">
     <div class="mapbox"><canvas id="mini" aria-label="Track map"></canvas><div class="sc"><span>Score</span><b id="hScore">0</b></div></div>
-    <div id="hCenter"><div class="big pos" id="hPos">1/4</div><div class="bar"><i id="hFill"></i><div id="hMarks"></div></div><div class="lbl" id="hDist"></div></div>
+    <div id="hCenter"><div class="big pos" id="hPos">1/4</div><div class="bar"><i id="hFill"></i><div id="hMarks"></div></div><div class="lbl" id="hDist"></div><div id="hRule"></div></div>
     <div id="stand" aria-label="Live positions"></div>
   </div>
-  <div id="hMid"><div id="hDrift">0</div><div id="hMult"></div><div id="hPop"></div><div id="hMsg"></div></div>
+  <div id="hMid"><div id="hDrift">0</div><div id="hChainBox"><div id="hChain"></div></div><div id="hMult"></div><div id="hBonus"></div><div id="hPop"></div><div id="hMsg"></div></div>
   <div id="count"></div>
+  <button class="rbtn" id="bHand" aria-label="Handbrake (Space)"><b>HB</b><small>HANDBRAKE</small></button>
+  <button class="rbtn" id="bNitro" aria-label="Nitro (Shift)"><b>N₂O</b><small>NITRO</small></button>
+  <div id="wheel" aria-label="Steering wheel"><svg class="rim" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="9"/><circle cx="50" cy="50" r="12" fill="rgba(255,255,255,.75)"/><path d="M8 50h30M62 50h30M50 62v30" stroke="rgba(255,255,255,.75)" stroke-width="8" stroke-linecap="round"/><path d="M50 2v12" stroke="#ffd84a" stroke-width="7" stroke-linecap="round"/></svg></div>
   <div id="hBot">
     <div class="pad" id="padL"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></div>
     <div class="spd"><div class="big" id="hKmh">0</div><div class="lbl">km/h</div></div>
     <div class="pad" id="padR"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></div>
   </div>
-  <div id="hBtns"><button class="ib" id="bReset" aria-label="Reset car">↺</button><button class="ib" id="bPause" aria-label="Pause">❚❚</button><button class="ib" id="bCam" aria-label="Change camera (C)" title="Action camera"><span class="hornI" style="font-size:20px">🎥</span></button><button class="ib" id="bLights" aria-label="Headlights on/off (L)"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 5c4 0 7 3 7 7s-3 7-7 7c-1.5 0-2-1-2-2V7c0-1 .5-2 2-2z" fill="currentColor" stroke="none"/><path d="M3 8h5M3 12h5M3 16h5"/></svg></button><button class="ib horn" id="bHorn" aria-label="Horn (hold, H)"><span class="hornI">📯</span></button></div>
+  <div id="hBtns"><button class="ib" id="bReset" aria-label="Reset car">↺</button><button class="ib" id="bPause" aria-label="Pause">❚❚</button><div id="hIcons"><button class="ib icon" id="bCam" aria-label="Change camera (C)" title="Action camera"><img src="img/btn-cam.png" alt=""></button><button class="ib icon" id="bLights" aria-label="Headlights on/off (L)"><img src="img/btn-lights.png" alt=""></button><button class="ib icon hold" id="bHorn" aria-label="Horn (hold, H)"><img src="img/btn-horn.png" alt=""></button><button class="ib icon hold" id="bTalk" aria-label="Walkie-talkie (hold to talk, T)"><img src="img/btn-talk.png" alt=""></button></div></div>
 </div>
-<div id="pause" class="modal"><div class="panel"><h2>Paused</h2><button class="btn primary" id="bResume">RESUME</button><button class="btn" id="bQuit">QUIT TO MENU</button></div></div>
+<div id="replayUI"><div class="rtop"><button class="chip" id="rpExit">✕ Exit replay</button><span class="rlabel" id="rpLabel">REPLAY</span><button class="chip" id="rpCam">🎥 TV</button><button class="chip" id="rpPhoto">📷 Photo</button></div>
+  <div class="rbar"><button class="chip" id="rpPlay">❚❚</button><input type="range" id="rpSeek" min="0" max="1000" value="0"><span id="rpTime">0:00</span></div></div>
+<div id="photoUI"><button class="chip" id="phBack">‹ Back</button><span class="dim small">Drag to move the camera · pinch to zoom</span><button class="btn primary" id="phShot">📷 SAVE PHOTO</button></div>
+<div id="pause" class="modal"><div class="panel"><h2>Paused</h2><button class="btn primary" id="bResume">RESUME</button><button class="btn bCtrl">🎮 Touch buttons</button><button class="btn" id="bQuit">QUIT TO MENU</button></div></div>
 <div id="toast"></div>
 
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>

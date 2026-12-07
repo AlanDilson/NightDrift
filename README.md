@@ -16,6 +16,34 @@ A low-poly drift racing game that runs as a **Telegram Mini App**. Every race is
 
 The server is a single file (`server.js`) with **no dependencies**. It serves the game and runs the WebSocket rooms.
 
+## Game modes
+
+Race (3 rivals) · Drift Challenge (90 s score attack with medals) · Time Attack (with a ghost of your record run) · Touge Battle (1 v 1, first to the finish or 200 m ahead) · Survival (drifts, near misses and perfect drifts add time) · Police Chase (reach the finish before the busted meter fills).
+After any race: **Watch replay** (TV, chase and orbit cameras, seek bar) and **Photo mode** (free camera; the photo opens full screen to save).
+
+## Maps and weather
+
+Spring, Summer, Autumn, Winter, Neon City, Tokyo Streets, Abandoned Factory, Coastal Highway, Volcano Road, Underground Parking.
+Weather per race: map default, clear, rain (wet reflective road, less grip), fog, snow (less grip). Indoors stays dry.
+
+## Garage
+
+Rarity (Common → Legendary), 360° view (drag / pinch), rev button, lights. Parts per car: paint finish, rims, spoiler, bumpers & body kit, headlights, tail lights, window tint, underglow, exhaust (changes the engine sound), stickers. Tap a part to try it, tap again to buy. Other players see your parts online.
+
+## Driving and scoring
+
+- **Drift**: steer hard, pull the handbrake (HB / Space), or flick left-right. Counter-steer to hold the angle; holding the car past ~60° spins it out.
+- **Chains and combos**: drifts linked within 2.2 s form a chain; each linked drift adds ×0.5 to the multiplier (up to ×5). The chain is banked when it times out and lost on a wall hit, bump, spin or going off road.
+- **Bonuses**: PERFECT DRIFT (a steady 24–56° slide for 2 s or more), CLOSE TO WALL (rear within half a metre of the rail mid-drift), NEAR MISS (pass another car within about a metre without touching), TANDEM ×2.
+- **Nitro (N₂O / Shift)**: the ring fills while drifting and from bonuses; hold to boost.
+- **Controls** (menu chip or pause menu): touch buttons, on-screen steering wheel, or tilt (gyroscope).
+
+## Walkie-talkie, horn, lights, camera
+
+In a race the buttons on the right (icons in `public/img/`) are: camera (C), headlights (L), horn (hold, H) and walkie-talkie (hold to talk, T).
+The walkie-talkie works in online races: the first press asks for microphone permission, then your voice goes to everyone in the room
+(16 kHz µ-law over the game's WebSocket, about 16 KB/s while talking) and plays with a radio filter. The server relays it only inside a running race.
+
 ## Run it on your computer
 
 ```bash
