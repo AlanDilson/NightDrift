@@ -4,9 +4,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { buildWorld, THEMES, MAP_KEYS, mapReady, loadMapAssets, TEX } from './world.js';
 import { Sfx } from './audio.js';
-import { Radio } from './voice.js';
+import { Radio, LkRadio } from './voice.js';
 import { CARS, RETIRED, RARITY, RARITY_INFO, PARTS, partDefault, encodeParts, decodeParts, carById, PAINTS, UPGRADES, MAX_LVL, upgradeCost, carStats, buildCar, loadCarModel, wheelInfo } from './cars.js';
 import { tune, newCar, placeOn, step, collide, wrapA, ground } from './physics.js';
 import { save, load, persist } from './store.js';
@@ -26,10 +27,86 @@ const loadBar = p => { $('loadBar').style.width = p + '%'; };
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-document.body.prepend(renderer.domElement);
 const camera = new THREE.PerspectiveCamera(56, 1, 0.5, 2000);
 const pmrem = new THREE.PMREMGenerator(renderer);
-let composer = null, renderPass = null, bloom = null;
+let composer = null, renderPass = null, bloom = null, speedPass = null;
+// ---------- nitro speed effects ----------
+// fxBoost runs 0…1: up quickly when nitro fires, easing back down after. It drives a full-screen pass (zoom blur
+// streaking outward from the road ahead while the car stays sharp, colour fringing at the edges, speed lines,
+// tunnel-vision darkening), a wider and pulled-back camera that shakes, wind streaks round the car, and the wind audio.
+let fxBoost = 0;
+const SpeedShader = {
+  uniforms:{tDiffuse:{value:null}, amount:{value:0}, time:{value:0}, aspect:{value:1}, center:{value:new THREE.Vector2(0.5, 0.56)}, carPos:{value:new THREE.Vector2(0.5, 0.3)}},
+  vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.0); }',
+  fragmentShader:`
+    uniform sampler2D tDiffuse; uniform float amount, time, aspect; uniform vec2 center, carPos; varying vec2 vUv;
+    float hash(float n){ return fract(sin(n)*43758.5453123); }
+    void main(){
+      vec2 d = vUv - center, da = vec2(d.x*aspect, d.y);
+      float r = length(da);
+      vec2 dc = vUv - carPos; float car = length(vec2(dc.x*aspect, dc.y*1.6));
+      float s = amount*smoothstep(0.16, 0.75, r)*smoothstep(0.1, 0.32, car);     // nothing near the centre or on the car
+      // zoom blur outward from the road ahead, each colour pulled a little differently (chromatic aberration)
+      vec3 col = vec3(0.0);
+      float ca = s*0.012;
+      for (int i = 0; i < 10; i++){
+        float k = 1.0 - s*0.11*float(i)/9.0;
+        col.r += texture2D(tDiffuse, center + d*(k + ca)).r;
+        col.g += texture2D(tDiffuse, center + d*k).g;
+        col.b += texture2D(tDiffuse, center + d*(k - ca)).b;
+      }
+      col /= 10.0;
+      // speed lines: thin white streaks rushing outward round the edges
+      float ang = atan(da.y, da.x)/6.2831853 + 0.5, bands = 120.0, id = floor(ang*bands), lane = fract(ang*bands);
+      float h = hash(id), h2 = hash(id*1.7 + 3.1);
+      float head = fract(time*(1.1 + h2*1.4) + h)*1.3 + 0.25, len = 0.12 + h2*0.2;
+      float along = smoothstep(head - len, head, r)*(1.0 - smoothstep(head, head + 0.02, r));
+      float line = step(0.62, h)*along*smoothstep(0.5, 0.0, abs(lane - 0.5)*(2.2 + h2*3.0));
+      col += vec3(0.85, 0.92, 1.0)*line*amount*smoothstep(0.32, 0.8, r)*0.9;
+      // tunnel vision: edges darken a little
+      col *= 1.0 - amount*0.28*smoothstep(0.45, 1.05, r);
+      gl_FragColor = vec4(col, 1.0);
+    }`
+};
+// low graphics (no post-processing): speed lines drawn on a 2-D overlay instead
+const slCanvas = document.createElement('canvas'); slCanvas.id = 'speedLines';
+slCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;display:none';
+document.body.prepend(slCanvas); document.body.prepend(renderer.domElement);
+const slSeeds = Array.from({length:70}, () => [Math.random()*Math.PI*2, Math.random(), 0.7 + Math.random()*1.2]);
+function drawSpeedLines(t){
+  const show = !hi && fxBoost > 0.02 && screen === 'race';
+  slCanvas.style.display = show ? 'block' : 'none'; if (!show) return;
+  const W = innerWidth, H = innerHeight, g = slCanvas.getContext('2d');
+  if (slCanvas.width !== W || slCanvas.height !== H){ slCanvas.width = W; slCanvas.height = H; }
+  g.clearRect(0, 0, W, H);
+  const cx = W*0.5, cy = H*0.44, R = Math.hypot(W, H)*0.55;
+  g.lineCap = 'round';
+  for (const [a, ph, sp] of slSeeds){
+    const head = ((t*sp + ph) % 1)*1.1 + 0.3, len = 0.14 + sp*0.08, r0 = (head - len)*R, r1 = head*R;
+    if (r0 < R*0.3) continue;
+    g.strokeStyle = `rgba(225,238,255,${(0.45*fxBoost).toFixed(3)})`; g.lineWidth = 1 + sp;
+    g.beginPath(); g.moveTo(cx + Math.cos(a)*r0, cy + Math.sin(a)*r0); g.lineTo(cx + Math.cos(a)*r1, cy + Math.sin(a)*r1); g.stroke();
+  }
+  const vg = g.createRadialGradient(cx, cy, R*0.45, cx, cy, R); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, `rgba(0,0,0,${(0.35*fxBoost).toFixed(3)})`);
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+}
+// wind streaks round the car's body: thin bright lines flowing past from the nose to well behind
+function makeStreaks(scene){
+  const n = 36, mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.025, 0.025, 1), new THREE.MeshBasicMaterial({color:0xdfefff, transparent:true, opacity:0, blending:THREE.AdditiveBlending, depthWrite:false}), n);
+  mesh.frustumCulled = false; scene.add(mesh);
+  const P = Array.from({length:n}, () => ({x:0, y:0, z:Math.random()*14 - 10, len:1.2 + Math.random()*2.2, spd:0.8 + Math.random()*0.6}));
+  const reset = p => { const side = Math.random() < 0.5 ? -1 : 1, top = Math.random() < 0.35; p.x = top ? (Math.random() - .5)*1.6 : side*(1.0 + Math.random()*0.9); p.y = top ? 1.5 + Math.random()*0.6 : 0.3 + Math.random()*1.1; p.z = 4 + Math.random()*2; };
+  P.forEach(reset);
+  const o = new THREE.Object3D();
+  return {update(dt, c, amt){
+    mesh.visible = amt > 0.02; if (!mesh.visible) return;
+    mesh.material.opacity = 0.55*amt;
+    const sh = Math.sin(c.h), ch = Math.cos(c.h), v = 30 + c.spd;
+    P.forEach((p, i) => { p.z -= v*p.spd*dt; if (p.z < -12) reset(p);
+      o.position.set(c.x + ch*p.x + sh*p.z, (c.y || 0) + p.y, c.z - sh*p.x + ch*p.z); o.rotation.set(0, c.h, 0); o.scale.set(1, 1, p.len*(0.6 + amt)); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); });
+    mesh.instanceMatrix.needsUpdate = true;
+  }};
+}
 let hi = true;
 
 function applyQuality(){
@@ -41,7 +118,8 @@ function applyQuality(){
     composer = new EffectComposer(renderer);
     renderPass = new RenderPass(new THREE.Scene(), camera);
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.45, 1.0);
-    composer.addPass(renderPass); composer.addPass(bloom); composer.addPass(new OutputPass());
+    speedPass = new ShaderPass(SpeedShader); speedPass.enabled = false;
+    composer.addPass(renderPass); composer.addPass(bloom); composer.addPass(speedPass); composer.addPass(new OutputPass());
   }
   resize();
 }
@@ -52,6 +130,10 @@ function resize(){
 }
 addEventListener('resize', resize);
 function draw(scene){
+  const t = performance.now()/1000;
+  if (screen !== 'race') fxBoost = 0;
+  if (speedPass){ speedPass.enabled = fxBoost > 0.01; const u = speedPass.uniforms; u.amount.value = fxBoost; u.time.value = t; u.aspect.value = innerWidth/innerHeight; }
+  drawSpeedLines(t);
   if (hi && composer){ renderPass.scene = scene; composer.render(); }
   else renderer.render(scene, camera);
 }
@@ -168,7 +250,7 @@ function renderMenu(){
   $('weathers').querySelectorAll('.wx').forEach(b => b.onclick = () => { save.weather = b.dataset.w; persist(); renderMenu(); });
   $('bSolo').textContent = 'START · ' + MODES[mode][1].toUpperCase();
 }
-$('bSound').onclick = () => { save.sound = !save.sound; persist(); sfx.unlock(); sfx.setOn(save.sound); $('bSound').textContent = save.sound ? '🔊' : '🔇'; };
+$('bSound').onclick = () => { save.sound = !save.sound; persist(); sfx.unlock(); sfx.setOn(save.sound); lk.setVolume(save.sound ? 1 : 0); $('bSound').textContent = save.sound ? '🔊' : '🔇'; };
 $('bQuality').onclick = () => { save.quality = save.quality === 'high' ? 'low' : 'high'; persist(); applyQuality(); show('menu'); };
 $('bSolo').onclick = () => startSolo();
 $('bDemo').onclick = () => { sfx.unlock(); startDemo(MAP_KEYS.indexOf(soloMap)); };
@@ -271,7 +353,11 @@ const net = new Net({
     if (screen === 'lobby') renderLobby();
   },
   error(m){ toast(m.msg); },
-  start(m){ startOnline(m); },
+  start(m){ voiceMode = 'ws'; lk.close(); Promise.resolve(startOnline(m)).then(() => { if (race && race.mode === 'online') net.send({t:'lk'}); }); },
+  // this race's LiveKit voice pass (or 'off': use the WebSocket walkie-talkie)
+  lk(m){ if (!race || race.mode !== 'online' || m.off || !m.url) return;
+    lk.setVolume(save.sound ? 1 : 0);
+    lk.connect(m.url, m.token).then(ok => { if (ok && race && race.mode === 'online') voiceMode = 'lk'; else lk.close(); }); },
   snap(m){ onSnap(m); },
   left(m){ if (race && race.mode === 'online') removeEnt(m.id); },
   horn(m){ const e = race && race.mode === 'online' && race.ents.find(x => x.id === m.id && x !== race.local); if (!e) return;
@@ -281,6 +367,7 @@ const net = new Net({
     e.talking = m.on; sfx.radioBeep(m.on); if (e.row) e.row.row.classList.toggle('talk', m.on); },
   voice(buf){ if (!race || race.mode !== 'online' || buf.byteLength < 6) return; const id = new DataView(buf).getUint32(0);
     if (id === net.id) return; radio.play(id, new Uint8Array(buf, 4)); },
+  nitro(m){ const e = race && race.mode === 'online' && race.ents.find(x => x.id === m.id && x !== race.local); if (e) e.boost = !!m.on; },
   lights(m){ const e = race && race.mode === 'online' && race.ents.find(x => x.id === m.id && x !== race.local); if (e && e.model.lights) e.model.lights.set(m.on); },
   hurry(m){ if (race && !race.finished) flashMsg('First driver finished — ' + Math.round(m.ms/1000) + 's left!'); },
   results(m){ if (race && race.mode === 'online') showOnlineResults(m.list); },
@@ -342,6 +429,8 @@ let race = null;
 const keys = {}, touches = new Map();
 const sfx = new Sfx();
 const radio = new Radio(sfx, buf => net.sendBinary(buf));
+// LiveKit voice when the server has LiveKit keys ('lk'), otherwise the WebSocket walkie-talkie ('ws')
+const lk = new LkRadio(sfx); let voiceMode = 'ws';
 const ui = {score:$('hScore'), pos:$('hPos'), dist:$('hDist'), fill:$('hFill'), marks:$('hMarks'), drift:$('hDrift'), mult:$('hMult'), pop:$('hPop'), msg:$('hMsg'), kmh:$('hKmh'), padL:$('padL'), padR:$('padR'), stand:$('stand'), mini:$('mini'), count:$('count'), nitro:$('bNitro'), rule:$('hRule')};
 
 // ---------- driver portraits: Telegram profile photo, or a racing-helmet icon ----------
@@ -450,7 +539,7 @@ function startRaceCommon(mode, map, grid, countdownMs, rules, weather){
     const fr = me.model.front || 2.2; spot = new THREE.SpotLight(me.model.lights ? me.model.lights.color : 0xfff0d0, 80, 46, 0.5, 0.9, 1.2);
     spot.position.set(0, 0.65, fr + 0.05); spot.target.position.set(0, 0, fr + 16); me.model.root.add(spot, spot.target);
   }
-  race = {mode, map, rules:rules || {type:mode === 'online' ? 'online' : 'race'}, rec:{frames:[], t:0}, ghostRec:[], world, ents, local:me, spot, lightsOn:true, hornOn:false, goAt:performance.now() + countdownMs, lastCount:-1, time:0, score:0, driftPts:0, driftIdle:0, combo:1, chainT:0, seg:{t:0, ang:0}, nitro:0.35, boost:false, nearT:0, best:0, stuck:0, finished:false, paused:false, sendT:0};
+  race = {mode, map, rules:rules || {type:mode === 'online' ? 'online' : 'race'}, rec:{frames:[], t:0}, ghostRec:[], world, ents, local:me, spot, lightsOn:true, hornOn:false, goAt:performance.now() + countdownMs, lastCount:-1, time:0, score:0, driftPts:0, driftIdle:0, combo:1, chainT:0, seg:{t:0, ang:0}, nitro:1, boost:false, nearT:0, best:0, stuck:0, finished:false, paused:false, sendT:0};
   setLights(lightsPref, true);
   sfx.setExhaust(partsOf(me.def).exhaust);
   if (race.rules.type === 'time') addGhost(race);
@@ -513,7 +602,7 @@ function endRace(){
   if (race.ghost) race.ghost = null;
   sfx.siren(0);
   $('hBot').style.visibility = '';
-  race.world.dispose(); race = null; touches.clear(); sfx.silence(); sfx.hornsOff(); talk(false); radio.close();
+  race.world.dispose(); race = null; touches.clear(); sfx.silence(); sfx.hornsOff(); talk(false); radio.close(); lk.close(); voiceMode = 'ws';
 }
 function removeEnt(id){
   const i = race.ents.findIndex(e => e.id === id); if (i < 0) return;
@@ -629,21 +718,27 @@ const camDir = new THREE.Vector2(0, 1), look = new THREE.Vector3(), tmpV = new T
 const CAMS = ['action', 'far', 'hood'], CAM_NAME = {action:'Action camera', far:'Far chase', hood:'Hood camera'};
 let baseFov = 50, camYaw = 0, camRoll = 0, camSide = 1, camPosSet = false;
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI*2; while (d < -Math.PI) d += Math.PI*2; return d; };
+// high-frequency camera vibration while boosting (rotation only, so it never drifts the camera's position)
+function shake(c){
+  if (fxBoost < 0.01) return;
+  const t = performance.now()/1000, a = fxBoost*(0.0025 + Math.min(1, Math.abs(c.spd)/45)*0.004);
+  camera.rotateX((Math.sin(t*71) + Math.sin(t*113)*0.6)*a); camera.rotateY((Math.sin(t*83 + 1.3) + Math.sin(t*131)*0.5)*a*0.8); camera.rotateZ(Math.sin(t*97 + 2.1)*a*0.6);
+}
 function updCamera(dt, c){
   const mode = CAMS.includes(save.cam) ? save.cam : 'action', portrait = innerWidth < innerHeight, cy = c.y || 0;
   if (mode === 'far'){
-    if (camera.fov !== baseFov){ camera.fov = baseFov; camera.updateProjectionMatrix(); }
+    const ffov = baseFov + fxBoost*14; if (Math.abs(camera.fov - ffov) > 0.05){ camera.fov = ffov; camera.updateProjectionMatrix(); }
     camDir.x += (Math.sin(c.va) - camDir.x)*Math.min(1, dt*2.2); camDir.y += (Math.cos(c.va) - camDir.y)*Math.min(1, dt*2.2); camDir.normalize();
-    const back = portrait ? 8.5 : 10, up = portrait ? 9 : 8.5;
+    const back = (portrait ? 8.5 : 10) + fxBoost*1.5, up = portrait ? 9 : 8.5;
     camera.position.lerp(tmpV.set(c.x - camDir.x*back, up + cy, c.z - camDir.y*back), Math.min(1, dt*4));
     look.lerp(tmpV.set(c.x + camDir.x*6, cy, c.z + camDir.y*6), Math.min(1, dt*6));
-    camera.lookAt(look); camYaw = Math.atan2(camDir.x, camDir.y); return;
+    camera.lookAt(look); shake(c); camYaw = Math.atan2(camDir.x, camDir.y); return;
   }
   if (mode === 'hood'){
     // on the bonnet, looking down the road
-    const fx = Math.sin(c.h), fz = Math.cos(c.h), fov = 72 + Math.min(1, Math.abs(c.spd)/45)*10 + (race && race.boost ? 6 : 0);
+    const fx = Math.sin(c.h), fz = Math.cos(c.h), fov = 72 + Math.min(1, Math.abs(c.spd)/45)*10 + fxBoost*14;
     camera.position.set(c.x + fx*0.4, cy + 1.42, c.z + fz*0.4); look.set(c.x + fx*12, cy + 1.0, c.z + fz*12); camera.lookAt(look);
-    camera.rotateZ(-c.slip*0.05);
+    camera.rotateZ(-c.slip*0.05); shake(c);
     if (Math.abs(camera.fov - fov) > 0.05){ camera.fov += (fov - camera.fov)*Math.min(1, dt*3); camera.updateProjectionMatrix(); }
     camYaw = c.h; camDir.set(fx, fz); camPosSet = false; return;
   }
@@ -654,8 +749,8 @@ function updCamera(dt, c){
   {
     // raised corner angle: sits off to the outside of the slide and swings further out the harder you drift
     yaw = c.va + camSide*(0.18 + Math.min(0.2, Math.abs(slip)*0.32));
-    back = (portrait ? 6.4 : 5.4) + sp*0.9; up = (portrait ? 3.4 : 2.9) + sp*0.3; ahead = 3.0; lookY = 0.6;
-    fov = (portrait ? 66 : 60) + sp*18 + (race && race.boost ? 9 : 0);
+    back = (portrait ? 6.4 : 5.4) + sp*0.9 + fxBoost*1.6; up = (portrait ? 3.4 : 2.9) + sp*0.3 - fxBoost*0.25; ahead = 3.0; lookY = 0.6;
+    fov = (portrait ? 66 : 60) + sp*18 + fxBoost*16;
     roll = Math.max(-0.09, Math.min(0.09, -slip*0.12 - c.steerVis*0.03));
   }
   camYaw += angDiff(yaw, camYaw)*Math.min(1, dt*3.2);
@@ -664,8 +759,8 @@ function updCamera(dt, c){
   tmpV.set(c.x - fx*back, cy + up, c.z - fz*back);
   if (!camPosSet){ camera.position.copy(tmpV); camPosSet = true; } else camera.position.lerp(tmpV, Math.min(1, dt*12));
   look.set(c.x + fx*ahead, cy + lookY, c.z + fz*ahead);
-  camera.lookAt(look); if (camRoll) camera.rotateZ(camRoll);
-  if (Math.abs(camera.fov - fov) > 0.05){ camera.fov += (fov - camera.fov)*Math.min(1, dt*3); camera.updateProjectionMatrix(); }
+  camera.lookAt(look); if (camRoll) camera.rotateZ(camRoll); shake(c);
+  if (Math.abs(camera.fov - fov) > 0.05){ camera.fov += (fov - camera.fov)*Math.min(1, dt*(fxBoost > 0.05 ? 6 : 3)); camera.updateProjectionMatrix(); }
   camDir.set(fx, fz);
 }
 function setCam(next){
@@ -685,12 +780,18 @@ function raceFrame(dt, now){
   // local car
   if (me.kind === 'local'){
     // nitro: hold the button / Shift while the meter has charge
-    R.boost = !frozen && (nitroHeld || keys.ShiftLeft || keys.ShiftRight || keys.KeyN) && R.nitro > 0.02;
-    if (R.boost){ R.nitro = Math.max(0, R.nitro - dt*0.3); if (Math.random() < 0.5){ const p = local(c, 0, -2.4); world.puff(p.x, p.z, -Math.sin(c.va)*3, -Math.cos(c.va)*3, false, (c.y || 0) + 0.3); } }
-    if (R.boost !== R.wasBoost){ R.wasBoost = R.boost; if (R.boost){ sfx.nitro(); haptic('light'); } }
+    const wantNitro = !frozen && (nitroHeld || keys.ShiftLeft || keys.ShiftRight || keys.KeyN);
+    R.boost = wantNitro && R.nitro > (R.boost ? 0.02 : 0.12);      // once empty, needs a little refill before it fires again
+    // pressing with an empty tank: say so (once per press) and give a short sputter from the pipes
+    if (wantNitro && !R.boost && !R.emptyShown){ R.emptyShown = true; R.sputter = 0.35; flash('NITRO EMPTY — drift to refill'); ui.nitro.classList.add('empty'); setTimeout(() => ui.nitro.classList.remove('empty'), 500); haptic('light'); }
+    if (!wantNitro) R.emptyShown = false;
+    R.sputter = Math.max(0, (R.sputter || 0) - dt);
+    if (!frozen && !R.boost) R.nitro = Math.min(1, R.nitro + dt*0.025);           // slowly refills on its own
+    if (R.boost){ R.nitro = Math.max(0, R.nitro - dt*0.22); if (Math.random() < 0.5){ const p = local(c, 0, -2.4); world.puff(p.x, p.z, -Math.sin(c.va)*3, -Math.cos(c.va)*3, false, (c.y || 0) + 0.3); } }
+    if (R.boost !== R.wasBoost){ R.wasBoost = R.boost; if (R.boost){ sfx.nitro(); haptic('light'); sfx.pop(3); } if (R.mode === 'online') net.send({t:'nitro', on:R.boost}); }
     const ev = step(c, frozen ? 0 : readInput(), !!(keys.Space || handHeld), dt, track, me.tune, frozen, R.boost);
     R.ev = ev;
-    if (ev.wall){ lose('WALL!'); haptic('medium'); sfx.hit(c.spd/20 + 0.4); const p = local(c, 0, 2); world.puff(p.x, p.z, 0, 0, true); }
+    if (ev.wall){ lose('WALL!'); haptic('medium'); sfx.hit(c.spd/20 + 0.4); const p = local(c, 0, 2); world.puff(p.x, p.z, 0, 0, true, c.y || 0); }
     if (ev.spin){ lose('SPIN OUT'); haptic('medium'); }
   } else updAI(me, dt, track, null, frozen);
   let othersScreech = 0;
@@ -727,7 +828,7 @@ function raceFrame(dt, now){
     if (sliding && !c.off){
       R.driftPts += dt*c.spd*Math.min(Math.abs(c.slip), 1.1)*9*(tandem ? 2 : 1);
       R.seg.t += dt; R.seg.ang += Math.abs(c.slip)*dt; R.chainT = 2.2;
-      R.nitro = Math.min(1, R.nitro + dt*0.055);
+      R.nitro = Math.min(1, R.nitro + dt*0.09);
       // kissing the wall: rear corner within half a metre of the rail mid-drift
       if (R.ev && R.ev.railGap < 0.55 && R.ev.railGap > -0.05 && !R.ev.wall && R.nearT <= 0){ R.nearT = 1.4; bonus('CLOSE TO WALL', 150, 0.08); }
     } else {
@@ -756,6 +857,12 @@ function raceFrame(dt, now){
     fx(e, world, sl, e === me && c.off);
     syncModel(e, dt);
   }
+  // nitro speed effects
+  const fxT = R.boost && !frozen && !R.finished ? 1 : 0;
+  fxBoost += (fxT - fxBoost)*Math.min(1, dt*(fxT > fxBoost ? 7 : 2.2));
+  if (!R.streaks) R.streaks = makeStreaks(world.scene);
+  R.streaks.update(dt, c, fxBoost);
+  sfx.boostFx(frozen ? 0 : fxBoost);
   world.setBeam(c.x, c.z, c.y || 0, c.h, R.lightsOn);
   world.update(dt, c.x, c.z, c.y || 0);
   updCamera(dt, c);
@@ -771,6 +878,7 @@ function raceFrame(dt, now){
   [...ui.marks.children].forEach((m, i) => { const e = R.ents[i]; if (e) m.style.left = Math.min(100, Math.max(0, (e.phys.prog - track.start)/span*100)) + '%'; });
   updStandings(order, dt); drawMini(dt);
   ruleFrame(R, dt, frozen);
+  for (const e of R.ents) if (e.model.nitro) e.model.nitro(e === me ? (R.boost || (R.sputter > 0 && Math.random() < 0.6)) : !!e.boost, dt);
   if (!R.finished && me.kind === 'local' && c.prog >= track.finish){ if (R.rules.type === 'race' || R.rules.type === 'online') finishLocal(); else modeEnd('finish'); }
 
   // online: send state + leaderboard
@@ -841,7 +949,7 @@ function ruleFrame(R, dt, frozen){
   // replay recording: every car at 15 frames a second
   R.rec.t -= dt;
   if (R.rec.t <= 0 && !frozen && R.rec.frames.length < 15*60*12){ R.rec.t = 1/15; const f = [Math.round(R.time*100)/100];
-    for (const e of R.ents){ const p = e.phys; f.push(Math.round(p.x*100)/100, Math.round(p.z*100)/100, Math.round(p.h*1000)/1000, Math.round(p.slip*1000)/1000, Math.round((p.y || 0)*100)/100, Math.round(p.spd*10)/10); }
+    for (const e of R.ents){ const p = e.phys; f.push(Math.round(p.x*100)/100, Math.round(p.z*100)/100, Math.round(p.h*1000)/1000, Math.round(p.slip*1000)/1000, Math.round((p.y || 0)*100)/100, Math.round(p.spd*10)/10, (e === R.local ? R.boost : e.boost) ? 1 : 0); }
     R.rec.frames.push(f);
     if (rl.type === 'time' && !R.finished) R.ghostRec.push([f[0], f[1], f[2], f[3], f[4], Math.round(c.prog)]); }
   switch (rl.type){
@@ -944,13 +1052,18 @@ function replayFrame(R, dt){
   while (rp.i < F.length - 2 && F[rp.i + 1][0] < rp.t) rp.i++;
   while (rp.i > 0 && F[rp.i][0] > rp.t) rp.i--;
   const a = F[rp.i], b = F[Math.min(F.length - 1, rp.i + 1)], k = Math.max(0, Math.min(1, (rp.t - a[0])/((b[0] - a[0]) || 1)));
-  R.ents.forEach((e, n) => { const o = 1 + n*6, c = e.phys;
+  R.ents.forEach((e, n) => { const o = 1 + n*7, c = e.phys;
     c.x = a[o] + (b[o] - a[o])*k; c.z = a[o + 1] + (b[o + 1] - a[o + 1])*k; c.h = a[o + 2] + wrapA(b[o + 2] - a[o + 2])*k; c.slip = a[o + 3] + (b[o + 3] - a[o + 3])*k;
     c.y = a[o + 4] + (b[o + 4] - a[o + 4])*k; c.spd = a[o + 5]; c.va = c.h - c.slip; c.steerVis = 0; c.idx = tr.nearest(c.x, c.z, c.idx || -1);
     if (rp.playing && !rp.photo) fx(e, world, Math.abs(c.slip) > 0.2 && c.spd > 8, false);
+    if (e.model.nitro) e.model.nitro(!!a[o + 6], rp.photo ? 0 : dt);
     syncModel(e, dt);
     if (e.police){ const ph = (rp.t*6 + e.id) % 2 < 1; e.bar[0].material.opacity = ph ? 1 : 0.15; e.bar[1].material.opacity = ph ? 0.15 : 1; } });
   const c = R.local.phys;
+  // nitro speed effects in the chase replay too (not in photo mode or the TV/orbit views)
+  { const n = R.ents.indexOf(R.local), on = rp.cam === 'chase' && !rp.photo && rp.playing && !!a[1 + n*7 + 6] ? 1 : 0;
+    fxBoost += (on - fxBoost)*Math.min(1, dt*(on > fxBoost ? 7 : 2.2)); if (rp.photo || rp.cam !== 'chase') fxBoost = 0;
+    if (!R.streaks) R.streaks = makeStreaks(world.scene); R.streaks.update(dt, c, fxBoost); }
   if (rp.photo){ const p = rp.photo; camera.position.set(c.x + Math.sin(p.a)*p.r*Math.cos(p.p), (c.y || 0) + 0.6 + Math.sin(p.p)*p.r, c.z + Math.cos(p.a)*p.r*Math.cos(p.p)); camera.lookAt(c.x, (c.y || 0) + 0.6, c.z); if (camera.fov !== 45){ camera.fov = 45; camera.updateProjectionMatrix(); } }
   else if (rp.cam === 'chase') updCamera(dt, c);
   else if (rp.cam === 'orbit'){ rp.orb = (rp.orb || 0) + dt*0.35; camera.position.set(c.x + Math.sin(rp.orb)*7, (c.y || 0) + 2.4, c.z + Math.cos(rp.orb)*7); camera.lookAt(c.x, (c.y || 0) + 0.7, c.z); if (camera.fov !== 50){ camera.fov = 50; camera.updateProjectionMatrix(); } }
@@ -1032,10 +1145,19 @@ let talkWant = false;
 async function talk(on){
   if (talkWant === on) return; talkWant = on;
   const b = $('bTalk');
-  if (!on){ b.classList.remove('on'); if (radio.talking){ radio.talk(false); sfx.radioBeep(false); if (race && race.mode === 'online') net.send({t:'talk', on:false});
+  if (!on){ b.classList.remove('on'); if (radio.talking || lk.talking){ if (lk.talking) lk.talk(false); if (radio.talking) radio.talk(false); sfx.radioBeep(false); if (race && race.mode === 'online') net.send({t:'talk', on:false});
     if (race && race.local.row) race.local.row.row.classList.remove('talk'); } return; }
   if (!race || race.mode !== 'online'){ toast('📻 Walkie-talkie works in online races'); return; }
   sfx.unlock(); b.classList.add('on');
+  if (voiceMode === 'lk' && lk.ready){
+    // LiveKit: turning the microphone on asks permission the first time
+    const ok = await lk.talk(true);
+    if (!ok){ b.classList.remove('on'); talkWant = false; toast('🎙 Allow the microphone to use the walkie-talkie'); return; }
+    if (!talkWant || !race){ lk.talk(false); return; }       // released while the permission prompt was open
+    sfx.radioBeep(true); haptic('light'); net.send({t:'talk', on:true});
+    if (race.local.row) race.local.row.row.classList.add('talk');
+    return;
+  }
   const ok = await radio.open();
   if (!ok){ b.classList.remove('on'); talkWant = false; toast('🎙 Allow the microphone to use the walkie-talkie'); return; }
   if (!talkWant || !race) return;                 // released while the permission prompt was open
@@ -1122,6 +1244,7 @@ function frame(now){
   }
   // garage / menu backdrop
   gHold = Math.max(0, gHold - dt); if (!gHold) gAngle += dt*0.25;
+  if (gcar && gcar.nitro) gcar.nitro(gcar.revT > 0.1 && gcar.revT < 0.75, dt);
   if (gcar && gcar.revT > 0){ gcar.revT -= dt; gcar.body.rotation.z = Math.sin(gcar.revT*60)*0.006*gcar.revT; gcar.body.rotation.x = -0.012*Math.max(0, gcar.revT - 0.3); }
   const garage = screen === 'garage';
   // keep the car in the space the panel leaves free: shift the picture toward it, and step back if that space is small

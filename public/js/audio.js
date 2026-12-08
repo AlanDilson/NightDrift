@@ -38,13 +38,16 @@ export class Sfx {
     this.sMix.disconnect(); this.oMix.disconnect();        // the recording replaces the synthesised screech
     this.sSrc = mk(this.sGain, 2.6); this.oSrc = mk(this.oGain, 2.4);
   }
-  setOn(v){ this.on = v; if (this.master) this.master.gain.setTargetAtTime(v ? 0.9 : 0, this.ctx.currentTime, 0.05); }
+  setOn(v){ this.on = v; if (this.out) this.out.gain.setTargetAtTime(v ? 0.9 : 0, this.ctx.currentTime, 0.05); }
 
   build(){
     const c = this.ctx;
-    this.master = c.createGain(); this.master.gain.value = this.on ? 0.9 : 0;
+    // master → muffle (a low-pass that closes during a nitro boost) → out; the engine and the boost wind skip the muffle
+    this.out = c.createGain(); this.out.gain.value = this.on ? 0.9 : 0;
     const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
-    this.master.connect(comp); comp.connect(c.destination);
+    this.out.connect(comp); comp.connect(c.destination);
+    this.muffle = c.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 18000; this.muffle.Q.value = 0.6;
+    this.master = c.createGain(); this.master.gain.value = 1; this.master.connect(this.muffle); this.muffle.connect(this.out);
 
     // white noise source shared by tyres, gravel and impacts
     const buf = c.createBuffer(1, c.sampleRate*2, c.sampleRate), d = buf.getChannelData(0);
@@ -64,7 +67,7 @@ export class Sfx {
     this.eMix = c.createGain(); this.eMix.gain.value = 1;
     lfo.connect(lfoG); lfoG.connect(this.eMix.gain);
     this.eA.connect(this.eFilter); this.eB.connect(this.eFilter); this.eSub.connect(subG); subG.connect(this.eFilter);
-    this.eFilter.connect(this.eMix); this.eMix.connect(this.eGain); this.eGain.connect(this.master);
+    this.eFilter.connect(this.eMix); this.eMix.connect(this.eGain); this.eGain.connect(this.out);
     [this.eA, this.eB, this.eSub, lfo].forEach(o => o.start());
     this.lfo = lfo;
 
@@ -91,6 +94,18 @@ export class Sfx {
     const wF = c.createBiquadFilter(); wF.type = 'bandpass'; wF.frequency.value = 500; wF.Q.value = 0.7;
     const wn = loop(); wn.connect(wF); wF.connect(this.wGain); this.wGain.connect(this.master);
 
+    // nitro wind: rushing air on the left and right, each side gusting on its own, panned wide
+    this.bGain = c.createGain(); this.bGain.gain.value = 0; this.bGain.connect(this.out);
+    this.bF = [];
+    for (const [pan, fq, rate] of [[-0.8, 950, 0.7], [0.8, 1300, 1.1]]){
+      const n = c.createBufferSource(); n.buffer = buf; n.loop = true; n.start(0, Math.random()*1.5);
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fq; bp.Q.value = 0.8;
+      const lfo = c.createOscillator(); lfo.frequency.value = rate; const lg = c.createGain(); lg.gain.value = fq*0.35; lfo.connect(lg); lg.connect(bp.frequency); lfo.start();
+      const g = c.createGain(); g.gain.value = 1; const p = c.createStereoPanner ? c.createStereoPanner() : null;
+      n.connect(hp); hp.connect(bp); bp.connect(g); if (p){ p.pan.value = pan; g.connect(p); p.connect(this.bGain); } else g.connect(this.bGain);
+      this.bF.push(bp);
+    }
     this.gearUntil = 0; this.lastGear = 1; this.t = 0;
     this.ready = true;
     this.loadSamples();
@@ -116,7 +131,7 @@ export class Sfx {
     this.lfo.frequency.setTargetAtTime(14 + rpm*30, now, k);
     const ex = this.exhaust, open = ex === 'straight' ? 1.5 : ex === 'sport' ? 1.2 : 1, loud = ex === 'straight' ? 1.45 : ex === 'sport' ? 1.2 : 1;
     this.eFilter.frequency.setTargetAtTime((300 + rpm*1700)*open, now, k);
-    this.eGain.gain.setTargetAtTime((shifting ? 0.05 : 0.11 + rpm*0.07)*loud, now, shifting ? 0.02 : k);
+    this.eGain.gain.setTargetAtTime((shifting ? 0.05 : 0.11 + rpm*0.07)*loud*(1 + (this.lastBoost || 0)*0.25), now, shifting ? 0.02 : k);   // a little louder on nitro
     if (g !== this.popGear){ if (ex !== 'stock' && this.popGear && g > this.popGear) this.pop(ex === 'straight' ? 3 : 1); this.popGear = g; }
 
     const sc = slipping && !off ? Math.min(1, (Math.abs(slip) - 0.15)*1.6)*Math.min(1, spd/16) : 0;
@@ -129,9 +144,18 @@ export class Sfx {
     this.gGain.gain.setTargetAtTime(off ? Math.min(0.35, spd/40) : 0, now, 0.08);
     this.wGain.gain.setTargetAtTime(Math.min(0.08, spd*spd/16000), now, 0.2);
   }
+  // nitro boost 0…1: rushing wind over everything, the rest of the world muffled (the engine stays clear)
+  boostFx(a){
+    if (!this.ready) return;
+    const now = this.ctx.currentTime;
+    if (Math.abs(a - (this.lastBoost || 0)) < 0.01) return; this.lastBoost = a;
+    this.bGain.gain.setTargetAtTime(a*0.26, now, 0.06);
+    this.muffle.frequency.setTargetAtTime(18000*Math.pow(1200/18000, a*0.85), now, 0.08);
+  }
   silence(){
     if (!this.ready) return;
     const now = this.ctx.currentTime;
+    this.boostFx(0);
     [this.eGain, this.sGain, this.oGain, this.gGain, this.wGain].forEach(g => g.gain.setTargetAtTime(0, now, 0.08));
     this.hornsOff();
   }

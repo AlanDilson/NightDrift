@@ -75,3 +75,61 @@ export class Radio {
     this.src = this.proc = null;
   }
 }
+
+// ---------- walkie-talkie through LiveKit Cloud (used when the server has LiveKit keys) ----------
+// Everyone in an online race joins the race's voice room when it starts, so they hear the others straight away.
+// Holding the talk button turns your microphone on (it asks permission the first time); letting go mutes it.
+// Incoming voices go through the game's audio with the same radio sound as before.
+const LK_SDK = 'https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.esm.mjs';
+let lkLib = null;
+export class LkRadio {
+  constructor(sfx){ this.sfx = sfx; this.room = null; this.talking = false; this.els = new Map(); this.vol = 1; }
+  get ready(){ return !!(this.room && this.room.state === 'connected'); }
+  // radio sound: cut lows and highs, a little drive (same as the WebSocket walkie-talkie)
+  radioChain(){
+    const ctx = this.sfx.ctx;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 320;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3300;
+    const ws = ctx.createWaveShaper(), curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++){ const x = i/128 - 1; curve[i] = Math.tanh(x*2.2)/Math.tanh(2.2); }
+    ws.curve = curve;
+    const g = ctx.createGain(); g.gain.value = 1.4;
+    return [hp, lp, ws, g];
+  }
+  async connect(url, token){
+    this.close();
+    try {
+      lkLib = lkLib || await import(LK_SDK);
+      const {Room, RoomEvent, Track} = lkLib, ctx = this.sfx.ctx;
+      const room = new Room({adaptiveStream:false, dynacast:false, webAudioMix:ctx ? {audioContext:ctx} : false,
+        audioCaptureDefaults:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}});
+      room.on(RoomEvent.TrackSubscribed, (track, pub, who) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        try { if (ctx && track.setWebAudioPlugins) track.setWebAudioPlugins(this.radioChain()); } catch(e){}
+        const el = track.attach(); el.style.display = 'none'; document.body.appendChild(el);
+        try { track.setVolume(this.vol); } catch(e){}
+        this.els.set(track.sid, el);
+      });
+      room.on(RoomEvent.TrackUnsubscribed, track => { const el = this.els.get(track.sid); if (el){ track.detach(el); el.remove(); this.els.delete(track.sid); } });
+      room.on(RoomEvent.Disconnected, () => { if (this.room === room) this.room = null; });
+      this.room = room;
+      await room.connect(url, token, {autoSubscribe:true});
+      try { await room.startAudio(); } catch(e){}
+      return true;
+    } catch(e){ console.warn('LiveKit voice unavailable', e); this.close(); return false; }
+  }
+  // push to talk: the first press publishes the microphone; after that it is just muted and unmuted
+  async talk(on){
+    this.talking = on;
+    if (!this.ready) return false;
+    try { await this.room.localParticipant.setMicrophoneEnabled(on); return true; }
+    catch(e){ this.talking = false; return false; }
+  }
+  // the game's sound switch also mutes the radio
+  setVolume(v){ this.vol = v; if (this.room) for (const p of this.room.remoteParticipants.values()) for (const pub of p.audioTrackPublications.values()) try { pub.track && pub.track.setVolume(v); } catch(e){} }
+  close(){
+    this.talking = false;
+    for (const el of this.els.values()) el.remove(); this.els.clear();
+    if (this.room){ const r = this.room; this.room = null; try { r.disconnect(); } catch(e){} }
+  }
+}

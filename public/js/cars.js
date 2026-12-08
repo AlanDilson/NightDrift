@@ -1,6 +1,8 @@
 // Drift car catalogue and lofted low-poly car models (smooth rounded bodies built from cross-sections).
 import * as THREE from 'three';
 import { TEX, makeTextures } from './world.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import { ConvexHull } from 'three/addons/math/ConvexHull.js';
 
 // ---------- body styles: top line (hood/trunk height), plan-view half width, cabin roof line ----------
 // z runs rear (−) to front (+). Values in metres.
@@ -35,17 +37,17 @@ const SHAPES = {
 
 // stats are 1–10; upgrades add up to +3 each
 export const CARS = [
-  {id:'hachi', lamp:'warm',  name:'Hachi',     price:0,     shape:'hatch',    color:0xf2f1ec, accent:0x17171c, livery:'panda',   wing:'lip',   lights:'square', tails:'wide',   hood:'',      rim:'five', rimC:0xc9ccd6,
+  {id:'hachi', lamp:'warm', name:'Hachi', price:0, shape:'hatch', model:'ae86', color:0xdfdfdf, accent:0x17171c, livery:'', wing:'lip', lights:'popup', tails:'wide', hood:'', rim:'five', rimC:0xc9ccd6,
    stats:{power:4, accel:5, grip:6, angle:8}, desc:'Light and low-powered. Loves to go sideways.'},
-  {id:'hayate', lamp:'warm', name:'Hayate R',  price:4500,  shape:'hatch',    model:'hayate',     color:0xf8f9fe, accent:0x17171c, livery:'', wing:'lip', lights:'slim', tails:'wide', hood:'', rim:'five', rimC:0xd8dbe2,
-   stats:{power:5, accel:7, grip:7, angle:6}, desc:'Light hatch that revs to the sky. Sharp turn-in.'},
-  {id:'kaminari', lamp:'warm',name:'Kaminari FC',price:6000, shape:'wedge',    model:'rotor',      color:0xfefefd, accent:0x17171c, livery:'', wing:'low', lights:'popup', tails:'strip', hood:'', rim:'five', rimC:0xd8dbe2,
-   stats:{power:6, accel:7, grip:6, angle:8}, desc:'Rotary screamer, balanced for long slides.'},
-  {id:'dust', lamp:'warm',   name:'Dustrunner 2',price:8500, shape:'boxcoupe', model:'dustrunner', color:0xfefd68, accent:0x17171c, livery:'', wing:'', lights:'round', tails:'bar', hood:'', rim:'five', rimC:0xd8dbe2,
-   stats:{power:6, accel:7, grip:6, angle:9}, desc:'Old-school rally car. Throw it in, catch it late.'},
-  {id:'stallion', lamp:'cool',name:'Stallion GT',price:13000,shape:'muscle',   model:'stallion',   color:0xd60000, accent:0xf2f2f2, livery:'', wing:'', lights:'round', tails:'bar', hood:'', rim:'five', rimC:0xd8dbe2,
-   stats:{power:9, accel:7, grip:5, angle:8}, desc:'V8 torque and a lazy rear end. Smoke for days.'},
-  {id:'tsukuba', lamp:'cool',name:'Tsukuba IV', price:14000, shape:'sedan',    model:'tsukuba',    color:0x203bda, accent:0x17171c, livery:'', wing:'tall', lights:'oval', tails:'oval', hood:'scoop', rim:'mesh', rimC:0xd8dbe2,
+  {id:'hayate', lamp:'cool', name:'Kaiser M', price:4500, shape:'sedan', model:'m3', color:0xffffff, accent:0x17171c, livery:'', wing:'lip', lights:'square', tails:'wide', hood:'', rim:'five', rimC:0xd8dbe2,
+   stats:{power:6, accel:6, grip:7, angle:7}, desc:'German straight-six coupe. Smooth, balanced and easy to hold.'},
+  {id:'kaminari', lamp:'warm', name:'Kaminari FD', price:6000, shape:'wedge', model:'rx7', color:0xffffff, accent:0x17171c, livery:'', wing:'low', lights:'popup', tails:'strip', hood:'', rim:'five', rimC:0xd8dbe2,
+   stats:{power:7, accel:7, grip:6, angle:8}, desc:'Twin-rotor screamer with a light tail. Made for long slides.'},
+  {id:'dust', lamp:'warm', name:'Rumble 70', price:8500, shape:'muscle', model:'muscle', color:0xe67e00, accent:0x17171c, livery:'', wing:'', lights:'round', tails:'bar', hood:'', rim:'five', rimC:0xd8dbe2,
+   stats:{power:9, accel:6, grip:4, angle:9}, desc:'Big-block V8 and a lazy rear end. Smoke for days.'},
+  {id:'stallion', lamp:'warm', name:'Ryujin R', price:13000, shape:'boxcoupe', model:'r32', color:0x6a426e, accent:0x17171c, livery:'', wing:'low', lights:'square', tails:'oval', hood:'', rim:'five', rimC:0xd8dbe2,
+   stats:{power:8, accel:8, grip:8, angle:6}, desc:'Turbo six and all-wheel grip. Fast everywhere, tidy in a slide.'},
+  {id:'tsukuba', lamp:'cool', name:'Tsukuba X', price:14000, shape:'sedan', model:'evo', color:0xb72146, accent:0x17171c, livery:'', wing:'tall', lights:'oval', tails:'oval', hood:'scoop', rim:'mesh', rimC:0xd8dbe2,
    stats:{power:8, accel:9, grip:9, angle:5}, desc:'Turbo rally sedan with huge traction.'}
 ].sort((a, b) => a.price - b.price);
 export const carById = id => CARS.find(c => c.id === id) || CARS[0];
@@ -574,14 +576,13 @@ async function glbScene(name){
   return new GLTFLoader().parseAsync(buf, '');
 }
 export async function loadCarModel(){
-  try { MODEL = prepareModel((await glbScene('car')).scene); }
-  catch(e){ console.warn('Car model not loaded, using built-in cars:', e); MODEL = null; }
+  MODEL = null;
   // the other imported cars (already prepared offline: body + four centred wheels, facing +z, real size)
   await Promise.all([...new Set(CARS.map(c => c.model).filter(Boolean))].map(async name => {
     try { MODELS[name] = readPrepared((await glbScene(name))); }
     catch(e){ console.warn('Car model ' + name + ' not loaded:', e); }
   }));
-  return !!MODEL;
+  return Object.keys(MODELS).length > 0;
 }
 const MODELS = {};
 function readPrepared(gltf){
@@ -590,15 +591,17 @@ function readPrepared(gltf){
   gltf.scene.traverse(o => {
     if (!o.isMesh) return;
     map = map || o.material.map;
+    // compact models come indexed without normals: unshare the corners and rebuild flat (low-poly) shading
+    const flat = geo => { if (geo.attributes.normal) return geo; const g = geo.index ? geo.toNonIndexed() : geo; g.computeVertexNormals(); return g; };
     if (/^wheel/.test(o.name)){
-      const g = o.geometry; g.computeBoundingBox(); const s = g.boundingBox.getSize(new THREE.Vector3());
+      const g = flat(o.geometry); g.computeBoundingBox(); const s = g.boundingBox.getSize(new THREE.Vector3());
       wheels.push({g, c:o.position.clone(), r:Math.max(s.y, s.z)/2, w:s.x});
-    } else { const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld); body.push({g}); }
+    } else { const g = flat(o.geometry).clone(); g.applyMatrix4(o.matrixWorld); body.push({g}); }
   });
   wheels.sort((a, b) => b.c.z - a.c.z);
   const bb = new THREE.Box3(); body.forEach(p => { p.g.computeBoundingBox(); bb.union(p.g.boundingBox); });
   const ex = (gltf.parser && gltf.parser.json.asset.extras) || {}, paint = ex.paint || {};
-  return {body, hood:[], wheels, map, len:bb.max.z - bb.min.z, half:(bb.max.x - bb.min.x)/2, base:paint.base || null, keepWhite:paint.keep || []};
+  return {body, hood:[], wheels, map, len:bb.max.z - bb.min.z, half:(bb.max.x - bb.min.x)/2, base:paint.base || null, keepWhite:paint.keep || [], only:paint.only || null};
 }
 function prepareModel(scene){
   scene.updateMatrixWorld(true);
@@ -694,6 +697,9 @@ function paintedMap(M, color, tint){
   const d = g.getImageData(0, 0, w, h), p = d.data, c = new THREE.Color(color);
   const cr = c.r*255, cg = c.g*255, cb = c.b*255;
   const keepWhite = (M.keepWhite || []).map(([x0, y0, x1, y1]) => [x0*w, y0*h, x1*w, y1*h]);
+  // models with flat colour swatches say exactly which areas are body paint
+  let onlyMask = null;
+  if (M.only){ onlyMask = new Uint8Array(w*h); for (const [x0, y0, x1, y1] of M.only){ for (let y = Math.floor(y0*h); y < Math.ceil(y1*h); y++) for (let x = Math.floor(x0*w); x < Math.ceil(x1*w); x++) onlyMask[y*w + x] = 1; } }
   // is the model's paint a colour, or white?
   const base = M.base, hsv = (r, gg, b) => { const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), dl = mx - mn;
     let hu = 0; if (dl){ hu = mx === r ? ((gg - b)/dl) % 6 : mx === gg ? (b - r)/dl + 2 : (r - gg)/dl + 4; hu *= 60; if (hu < 0) hu += 360; }
@@ -705,6 +711,7 @@ function paintedMap(M, color, tint){
     for (let i = 0, j = 0; i < p.length; i += 4, j++){ if (!mask[j]) continue; const r = p[i], gg = p[i + 1], b = p[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
       if (0.3*r + 0.59*gg + 0.11*b < 165 && (mx - mn) < 0.45*Math.max(mx, 1) && b >= r - 12) glass[j] = 1; } }
   for (let i = 0; i < p.length && !factory; i += 4){
+    if (onlyMask && !onlyMask[i >> 2]) continue;
     const r = p[i], gg = p[i + 1], b = p[i + 2];
     let s = -1;
     if (coloured){
@@ -768,6 +775,89 @@ function sticker(kind, num){
 }
 // paint finishes: [roughness, metalness, clearcoat, clearcoat roughness]
 const FINISH = {gloss:[0.38, 0.15, 1, 0.06], matte:[0.85, 0, 0, 0.5], metal:[0.26, 0.62, 1, 0.06], pearl:[0.22, 0.32, 1, 0.03], chrome:[0.05, 1, 1, 0.02]};
+// ---------- window glass in Hachi's style: glossy teal-blue, lighter at the top, with diagonal reflections ----------
+// Each model's window faces are found by their swatch colour in the cabin area and get their own glass material.
+// Body faces lying right on top of a window (the models' inner sides) are removed, so nothing flickers through.
+// The R32 has open windows: its interior is removed and a glass shell is fitted just inside the window line.
+const GLASS = {m3:{cols:[[0, 0, 0]]}, muscle:{cols:[[230, 230, 230]]}, rx7:{cols:[[153, 162, 182], [176, 182, 197], [199, 206, 223]]},
+  evo:{cols:[[9, 9, 9], [0, 0, 0]]}, r32:{cols:[[41, 41, 40], [44, 44, 44]], shell:{zl:-1.32, zh:0.74}}};
+let glassTex = null;
+function glassTexture(){
+  if (glassTex) return glassTex;
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128; const g = cv.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, '#5fb4dc'); gr.addColorStop(0.45, '#2a7aa6'); gr.addColorStop(1, '#14466a');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = 'rgba(210,240,255,0.16)'; g.fillRect(22, 0, 12, 128); g.fillStyle = 'rgba(210,240,255,0.1)'; g.fillRect(44, 0, 5, 128); g.fillRect(92, 0, 8, 128);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return glassTex = t;
+}
+function glassOf(M, def){
+  if (M.glass !== undefined) return M.glass;
+  const spec = GLASS[def.model]; M.glass = null;
+  const im = M.map && M.map.image; if (!spec || !im) return null;
+  const ms = measure(M), top = ms.top, L = M.len, v = new THREE.Vector3();
+  // glass UVs: along the car plus a little height, so the reflection bands run diagonally; height for the gradient
+  const project = g => { const p = g.attributes.position, uv = [];
+    for (let i = 0; i < p.count; i++){ v.fromBufferAttribute(p, i); uv.push((v.z + L/2)/L*1.6 + v.y*0.9, (v.y - top*0.55)/(top*0.45)); }
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); return g; };
+  const w = im.width, h = im.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0); const px = cx.getImageData(0, 0, w, h).data;
+  // R32: the cabin volume (everything inside it is interior and goes) and the glass shell
+  let room = null, shellGeo = null; const sh = spec.shell;
+  if (sh){
+    const all = []; for (const part of M.body){ const pos = part.g.attributes.position; for (let i = 0; i < pos.count; i++) all.push(new THREE.Vector3().fromBufferAttribute(pos, i)); }
+    const xl = p => 0.82 - (p.y - 0.88)*0.7;
+    const cab = all.filter(p => p.y > (p.z < -0.95 ? 0.8 : 0.86) && p.z > sh.zl && p.z < sh.zh && Math.abs(p.x) < xl(p));
+    const vol = all.filter(p => p.y > 0.35 && p.z > sh.zl - 0.1 && p.z < sh.zh + 0.15 && Math.abs(p.x) < Math.min(0.84, xl(p) + 0.06));
+    if (cab.length > 8 && vol.length > 8){
+      room = new ConvexHull().setFromPoints(vol);
+      const c0 = cab.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1/cab.length);
+      const g = new ConvexGeometry(cab.map(p => p.clone().sub(c0).multiplyScalar(0.975).add(c0)));
+      // keep the sides, windscreen and rear window; the near-flat top is under the roof anyway
+      const p = g.attributes.position, out = [], A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3();
+      for (let t = 0; t < p.count; t += 3){ A.fromBufferAttribute(p, t); B.fromBufferAttribute(p, t + 1); C.fromBufferAttribute(p, t + 2);
+        n.crossVectors(e.subVectors(B, A), C.clone().sub(A)).normalize(); if (n.y < 0.8) out.push(A.x, A.y, A.z, B.x, B.y, B.z, C.x, C.y, C.z); }
+      shellGeo = new THREE.BufferGeometry(); shellGeo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); shellGeo.computeVertexNormals();
+    }
+  }
+  const inRoom = q => room.faces.every(f => f.distanceToPoint(q) < -0.02);
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), cen = new THREE.Vector3();
+  const parts = [];
+  for (const part of M.body){
+    const src = part.g.index ? part.g.toNonIndexed() : part.g, pos = src.attributes.position, uv = src.attributes.uv;
+    const keep = [], glass = [];
+    for (let t = 0; t < pos.count; t += 3){
+      A.fromBufferAttribute(pos, t); B.fromBufferAttribute(pos, t + 1); C.fromBufferAttribute(pos, t + 2); cen.copy(A).add(B).add(C).divideScalar(3);
+      if (room && inRoom(A) && inRoom(B) && inRoom(C)) continue;                       // R32 interior: removed
+      n.crossVectors(e1.subVectors(B, A), e2.subVectors(C, A)).normalize();
+      const where = sh ? cen.z > sh.zl - 0.25 && cen.z < sh.zh + 0.25 && ((cen.y > 0.75 && Math.abs(cen.x) < 0.93) || (cen.y > 0.45 && Math.abs(cen.x) < 0.85))
+                       : cen.y > top*0.6 && (Math.abs(n.y) < 0.92 || cen.z < L*0.1);       // flat faces only from mid-car back (not hood vents)
+      let isGlass = false;
+      if (where && uv){
+        const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2))/3, vv = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2))/3;
+        const X = Math.min(w - 1, Math.max(0, Math.floor((u - Math.floor(u))*w))), Y = Math.min(h - 1, Math.max(0, Math.floor((vv - Math.floor(vv))*h))), k = (Y*w + X)*4;
+        isGlass = spec.cols.some(([r, g, b]) => Math.abs(px[k] - r) <= 12 && Math.abs(px[k + 1] - g) <= 12 && Math.abs(px[k + 2] - b) <= 12);
+      }
+      (isGlass ? glass : keep).push({t, c:cen.clone(), n:n.clone()});
+    }
+    parts.push({src, keep, glass});
+  }
+  // body faces lying on a window (same place, same plane): removed, so they can't flicker through the glass
+  const grid = new Map(), cell = 0.05, gk = (x, y, z) => Math.floor(x/cell) + ',' + Math.floor(y/cell) + ',' + Math.floor(z/cell);
+  for (const p of parts) for (const f of p.glass){ const k = gk(f.c.x, f.c.y, f.c.z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(f); }
+  const onGlass = f => { if (f.c.y < top*0.5) return false;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++){ const l = grid.get(gk(f.c.x + a*cell, f.c.y + b*cell, f.c.z + d*cell)); if (l) for (const q of l)
+      if (q.c.distanceTo(f.c) < 0.03 && Math.abs(q.n.dot(f.n)) > 0.95 && Math.abs(e1.subVectors(f.c, q.c).dot(q.n)) < 0.012) return true; }
+    return false; };
+  const pick = (src, list) => { const g = new THREE.BufferGeometry();
+    for (const name of Object.keys(src.attributes)){ const a = src.attributes[name], sz = a.itemSize, out = new a.array.constructor(list.length*3*sz);   // same type (UVs may be packed integers)
+      list.forEach((f, j) => { for (let q = 0; q < 3*sz; q++) out[j*3*sz + q] = a.array[f.t*sz + q]; }); g.setAttribute(name, new THREE.BufferAttribute(out, sz, a.normalized)); }
+    return g; };
+  const bodies = [], glassParts = [];
+  for (const p of parts){ bodies.push(pick(p.src, p.keep.filter(f => !onGlass(f)))); if (p.glass.length) glassParts.push(pick(p.src, p.glass)); }
+  if (shellGeo) glassParts.push(shellGeo);
+  if (!glassParts.length) return null;
+  return M.glass = {body:bodies, glass:glassParts.map(project)};
+}
 function buildFromModel(MODEL, color, hi, def, parts){
   makeTextures();
   const cu = Object.assign(partDefault(), parts || {}), ms = measure(MODEL);
@@ -781,7 +871,14 @@ function buildFromModel(MODEL, color, hi, def, parts){
   // parts in the body colour use a plain material with the same finish (they have no texture of their own)
   const solid = new THREE.MeshStandardMaterial({color, roughness:ro, metalness:Math.min(0.9, me), envMapIntensity:0.9});
   const carbon = new THREE.MeshStandardMaterial({color:0x121215, roughness:0.45, metalness:0.3});
-  MODEL.body.forEach(p => { const m = new THREE.Mesh(p.g, paint); m.castShadow = true; m.receiveShadow = true; body.add(m); });
+  const G = glassOf(MODEL, def);
+  (G && G.body ? G.body : MODEL.body.map(p => p.g)).forEach(g => { const m = new THREE.Mesh(g, paint); m.castShadow = true; m.receiveShadow = true; body.add(m); });
+  if (G){
+    const tintCol = cu.tint === 'dark' ? 0x3a3a3a : cu.tint === 'light' ? 0x8a8a8a : 0xffffff;
+    const gm = hi ? new THREE.MeshPhysicalMaterial({map:glassTexture(), color:tintCol, roughness:0.08, metalness:0.35, clearcoat:1, clearcoatRoughness:0.04, envMapIntensity:1.1, side:THREE.DoubleSide})
+                  : new THREE.MeshStandardMaterial({map:glassTexture(), color:tintCol, roughness:0.12, metalness:0.35, envMapIntensity:1, side:THREE.DoubleSide});
+    [].concat(G.glass).forEach(g => { const m = new THREE.Mesh(g, gm); m.castShadow = true; body.add(m); });
+  }
   // black hood (satin, a little less glossy than the paint)
   const hoodMat = hi ? new THREE.MeshPhysicalMaterial({color:0x141417, roughness:0.45, metalness:0.2, clearcoat:0.5, clearcoatRoughness:0.25, envMapIntensity:0.7, side:THREE.DoubleSide})
                      : new THREE.MeshStandardMaterial({color:0x141417, roughness:0.45, metalness:0.2, envMapIntensity:0.6, side:THREE.DoubleSide});
@@ -801,7 +898,39 @@ function buildFromModel(MODEL, color, hi, def, parts){
   blob.rotation.x = -Math.PI/2; blob.position.y = 0.055; root.add(blob);
   const lights = addLamps(root, def, MODEL.len/2, MODEL.half, MODEL.lampY || 0.62, cu);
   const exhausts = addParts(body, MODEL, ms, cu, {solid, carbon, color, def});
-  return {root, body, wheels, spins, tail, paint, w:wheelInfo(MODEL), front:MODEL.len/2, lights, exhausts, parts:cu};
+  const nitro = addFlames(body, exhausts, MODEL.len);
+  return {root, body, wheels, spins, tail, paint, w:wheelInfo(MODEL), front:MODEL.len/2, lights, exhausts, parts:cu, nitro};
+}
+// Nitro: big low-poly flames out of every tailpipe — orange outer flame, blue core, white-hot centre —
+// with a glow at the pipe and on the road. nitro(on, dt) switches them and makes them flicker.
+const flameMats = {};
+function addFlames(body, tips, L){
+  if (!flameMats.outer){
+    const m = (color, opacity) => new THREE.MeshBasicMaterial({color, transparent:true, opacity, blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide});
+    flameMats.outer = m(0xff7a1a, 0.7); flameMats.core = m(0x2f7dff, 0.9); flameMats.hot = m(0xe8f2ff, 0.95);
+    flameMats.glow = new THREE.SpriteMaterial({map:TEX.glow, color:0x6ab4ff, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false});
+    flameMats.halo = new THREE.SpriteMaterial({map:TEX.glow, color:0xff8a2a, transparent:true, opacity:0.85, blending:THREE.AdditiveBlending, depthWrite:false});
+    flameMats.road = new THREE.MeshBasicMaterial({map:TEX.glow, color:0xff8a3a, transparent:true, opacity:0.7, blending:THREE.AdditiveBlending, depthWrite:false});
+  }
+  const cone = (r, h, mat) => { const g = new THREE.ConeGeometry(r, h, 6, 1, true); g.rotateX(-Math.PI/2); g.translate(0, 0, -h/2); const m = new THREE.Mesh(g, mat); m.renderOrder = 3; return m; };
+  const jets = tips.map(t => {
+    const g = new THREE.Group(); g.position.set(t.x, t.y, t.z + 0.08);
+    const outer = cone(0.32, 2.4, flameMats.outer), core = cone(0.2, 1.6, flameMats.core), hot = cone(0.1, 0.8, flameMats.hot);
+    const glow = new THREE.Sprite(flameMats.glow); glow.scale.setScalar(1.8);
+    const halo = new THREE.Sprite(flameMats.halo); halo.scale.set(2.2, 1.4, 1); halo.position.z = -1.1;       // orange glow along the flame
+    g.add(outer, core, hot, glow, halo); g.visible = false; body.add(g); return {g, outer, core, hot, glow, halo};
+  });
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3.2), flameMats.road); road.rotation.x = -Math.PI/2; road.position.set(0, 0.05, -L/2 - 1.2); road.visible = false; body.add(road);
+  let t = 0;
+  return (on, dt) => {
+    t += dt || 0.016;
+    for (const j of jets){ j.g.visible = on;
+      if (!on) continue;
+      const f = 0.85 + Math.random()*0.35, w = 0.9 + Math.sin(t*41 + j.g.position.x*9)*0.12;
+      j.outer.scale.set(w, w, f); j.core.scale.set(1, 1, 0.8 + Math.random()*0.4); j.hot.scale.set(1, 1, 0.7 + Math.random()*0.5);
+      j.glow.scale.setScalar(1.9 + Math.random()*0.7); j.halo.scale.set(2 + Math.random()*0.8, 1.2 + Math.random()*0.4, 1); }
+    road.visible = on; if (on) road.material.opacity = 0.5 + Math.random()*0.3;
+  };
 }
 // bolt-on parts: spoiler, body kit, exhaust tips, underglow, side stickers. Returns exhaust tip positions.
 function addParts(body, M, ms, cu, mat){

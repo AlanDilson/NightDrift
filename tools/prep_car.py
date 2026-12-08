@@ -49,9 +49,11 @@ def components(P):
     lab = np.array([f(v[0]) for v in vid])
     return lab
 
-def prep(src, out, front, length, keep_white=None, hood=False, name=''):
+def prep(src, out, front, length, keep_white=None, hood=False, name='', loader=None, wheel_test=None):
     J, BIN = load(src)
-    parts = gather(J, BIN)
+    meta = None
+    if loader: parts, atlas, meta = loader(J, BIN)    # flat-coloured models: parts with atlas UVs + the baked atlas
+    else: parts, atlas = gather(J, BIN), None
     allP = np.concatenate([p['P'] for p in parts])
     ext = np.ptp(allP, 0)
     # 1) orientation: length along z, front at +z
@@ -68,6 +70,7 @@ def prep(src, out, front, length, keep_white=None, hood=False, name=''):
     # 3) find wheels: separate small round parts, or small round pieces inside the body
     body_P, body_N, body_UV, wheels = [], [], [], []
     def is_wheel(P):
+        if wheel_test: return wheel_test(P)
         s = np.ptp(P, 0); c = (P.max(0) + P.min(0))/2
         return 0.4 < s[1] < 0.95 and 0.4 < s[2] < 0.95 and s[0] < 0.45 and abs(s[1] - s[2]) < 0.12 and c[1] < 0.55 and abs(c[0]) > 0.35
     for p in parts:
@@ -90,6 +93,17 @@ def prep(src, out, front, length, keep_white=None, hood=False, name=''):
             o = corners[key]; o['P'] = np.concatenate([o['P'], w['P']]); o['UV'] = np.concatenate([o['UV'], w['UV']])
             o['N'] = None if (o['N'] is None or w['N'] is None) else np.concatenate([o['N'], w['N']])
         else: corners[key] = dict(w)
+    # rims, hubs and brake discs that are separate pieces inside a tyre's box go with that wheel
+    if corners:
+        lab = components(P); keepB = np.ones(len(lab), bool)
+        for L in np.unique(lab):
+            m = lab == L; sub = P[np.repeat(m, 3)]; lo, hi_ = sub.min(0), sub.max(0)
+            for key, w in corners.items():
+                wl, wh = w['P'].min(0) - 0.04, w['P'].max(0) + 0.04
+                if (lo >= wl).all() and (hi_ <= wh).all():
+                    t = np.repeat(m, 3); w['P'] = np.concatenate([w['P'], P[t]]); w['UV'] = np.concatenate([w['UV'], UV[t]])
+                    w['N'] = None if w['N'] is None else np.concatenate([w['N'], N[t]]); keepB[m] = False; break
+        t = np.repeat(keepB, 3); P, N, UV = P[t], N[t], UV[t]
     # 4) a corner still missing: mirror the opposite wheel on that axle and cut the merged wheel out of the body
     for sx in (-1, 1):
         for sz in (-1, 1):
@@ -106,6 +120,22 @@ def prep(src, out, front, length, keep_white=None, hood=False, name=''):
             cut = (np.abs(T[:, 0] - cc[0]) < s[0]/2 + 0.04) & (np.abs(T[:, 1] - cc[1]) < s[1]/2 + 0.03) & (np.abs(T[:, 2] - cc[2]) < s[2]/2 + 0.03)
             t = np.repeat(~cut, 3); P, N, UV = P[t], N[t], UV[t]
             print(f'  {name}: mirrored wheel into corner {sx},{sz}, cut {cut.sum()} body triangles')
+    # wheels posed steered in the original model: turn each piece back to straight (pieces that are already straight stay)
+    for key, w in corners.items():
+        c = (w['P'].max(0) + w['P'].min(0))/2; lab = components(w['P']); turned = 0
+        for L in np.unique(lab):
+            t = np.repeat(lab == L, 3); d = w['P'][t][:, [0, 2]] - c[[0, 2]]
+            if t.sum() < 12: continue
+            angs = np.radians(np.arange(-60, 60.5, 0.5))
+            widths = [np.ptp(d[:, 0]*np.cos(-a_) - d[:, 1]*np.sin(-a_)) for a_ in angs]
+            ang = angs[int(np.argmin(widths))]
+            if abs(ang) <= np.radians(3) or widths[int(np.argmin(widths))] > 0.98*np.ptp(d[:, 0]): continue
+            ca, sa = np.cos(-ang), np.sin(-ang)
+            rot = lambda A, o: np.stack([o[0] + (A[:, 0] - o[0])*ca - (A[:, 2] - o[2])*sa, A[:, 1], o[2] + (A[:, 0] - o[0])*sa + (A[:, 2] - o[2])*ca], 1)
+            w['P'][t] = rot(w['P'][t], c)
+            if w['N'] is not None: w['N'][t] = rot(w['N'][t], np.zeros(3))
+            turned += 1
+        if turned: print(f'  {name}: straightened {turned} pieces of wheel {key}')
     # 5) optional hood panel (upward faces between windshield and nose, inside the fenders)
     hoodP = None
     if hood:
@@ -113,7 +143,7 @@ def prep(src, out, front, length, keep_white=None, hood=False, name=''):
         m = (C[:, 2] > 0.55) & (C[:, 2] < 2.06) & (C[:, 1] > 0.66) & (C[:, 1] < 1.0) & (np.abs(n[:, 1]) > 0.75) & (np.abs(C[:, 0]) < 0.66)
         t = np.repeat(m, 3); hoodP = (P[t], N[t], UV[t]); P, N, UV = P[~t], N[~t], UV[~t]
     # 6) paint colour: the most common colour on the body's side panels
-    img_bytes, mime = image_bytes(J, BIN)
+    img_bytes, mime = atlas if atlas else image_bytes(J, BIN)
     tex = np.array(Image.open(io.BytesIO(img_bytes)).convert('RGB'))
     T = P.reshape(-1, 3, 3); n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); area = np.linalg.norm(n, axis=1); n /= area[:, None] + 1e-12
     side = (np.abs(n[:, 0]) > 0.75) & (T.mean(1)[:, 1] > 0.45) & (T.mean(1)[:, 1] < 0.95)
@@ -124,7 +154,15 @@ def prep(src, out, front, length, keep_white=None, hood=False, name=''):
     near = cols[(np.abs(cols.astype(int) - base).sum(1) < 60)]; base = np.median(near, 0).astype(int) if len(near) else base
     print(f'  {name}: paint colour #{base[0]:02x}{base[1]:02x}{base[2]:02x}')
     # 7) write the prepared .glb
-    write_glb(out, P, N, UV, hoodP, corners, img_bytes, mime, J['asset'].get('extras', {}), dict(base=[int(x) for x in base], keep=keep_white or []), length)
+    paint = dict(base=[int(x) for x in base], keep=keep_white or [])
+    if meta:
+        # repaint only the body-colour swatches (and the model's own texture, if it has one)
+        sideA = area[side]; tot = sideA.sum() + 1e-9
+        only = [r for rgb, r in meta['swatches'] if sideA[(uvc[:, 0] >= r[0]) & (uvc[:, 0] < r[2]) & (uvc[:, 1] >= r[1]) & (uvc[:, 1] < r[3])].sum()/tot > 0.12]
+        if meta['image']: only.append(meta['image'])
+        paint['only'] = only
+        print(f'  {name}: paint swatches {len(only)}')
+    write_glb(out, P, N, UV, hoodP, corners, img_bytes, mime, J['asset'].get('extras', {}), paint, length)
     tri = len(P)//3 + sum(len(c['P'])//3 for c in corners.values()) + (len(hoodP[0])//3 if hoodP else 0)
     print(f'  {name}: {tri} triangles, length {length} m, width {np.ptp(P[:, 0]):.2f} m, height {P[:, 1].max():.2f} m -> {out}')
 
@@ -142,8 +180,11 @@ def write_glb(out, P, N, UV, hoodP, corners, img_bytes, mime, credit, paint, len
         accs.append(d); return len(accs) - 1
     meshes = []; nodes = []
     def mesh(P_, N_, UV_, name, translation=None):
-        if N_ is None: N_ = flat_normals(P_)
-        prim = {'attributes': {'POSITION': accessor(P_, 'VEC3', minmax=True), 'NORMAL': accessor(N_, 'VEC3'), 'TEXCOORD_0': accessor(UV_, 'VEC2')}, 'material': 0}
+        # compact: shared corners are stored once (indexed); no normals — the game rebuilds flat shading on load
+        key = np.round(np.concatenate([P_*1000, UV_*4096], 1)).astype(np.int64)
+        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        Pu, UVu, idx = P_[first], UV_[first], inv.ravel().astype(np.uint32)
+        prim = {'attributes': {'POSITION': accessor(Pu, 'VEC3', minmax=True), 'TEXCOORD_0': accessor(UVu, 'VEC2')}, 'indices': accessor(idx, 'SCALAR', ct=5125), 'material': 0}
         meshes.append({'name': name, 'primitives': [prim]})
         nd = {'name': name, 'mesh': len(meshes) - 1}
         if translation is not None: nd['translation'] = [float(x) for x in translation]
