@@ -7,6 +7,18 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const PORT = process.env.PORT || 3000;
+// Walkie-talkie voice through LiveKit Cloud, when these three are set (Render → Environment).
+// Without them the walkie-talkie still works through this server's own WebSocket.
+const LK_URL = process.env.LIVEKIT_URL || '', LK_KEY = process.env.LIVEKIT_API_KEY || '', LK_SECRET = process.env.LIVEKIT_API_SECRET || '';
+const LK_ON = !!(LK_URL && LK_KEY && LK_SECRET);
+// a LiveKit access token (a JWT signed with the API secret): lets one player join one race's voice room
+// and publish only a microphone, for 2 hours
+function lkToken(identity, name, room){
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url'), now = Math.floor(Date.now()/1000);
+  const body = b64({alg:'HS256', typ:'JWT'}) + '.' + b64({iss:LK_KEY, sub:identity, name, nbf:now - 10, exp:now + 7200,
+    video:{room, roomJoin:true, canPublish:true, canSubscribe:true, canPublishData:false, canPublishSources:['microphone']}});
+  return body + '.' + crypto.createHmac('sha256', LK_SECRET).update(body).digest('base64url');
+}
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_PLAYERS = 6;
 const MAPS = ['spring', 'summer', 'autumn', 'winter', 'city', 'tokyo', 'factory', 'coast', 'volcano', 'parking'];
@@ -140,7 +152,7 @@ function joinRoom(p, r){
 }
 
 function startRace(r){
-  r.status = 'racing'; r.firstFinish = 0; r.startedAt = Date.now();
+  r.status = 'racing'; r.firstFinish = 0; r.startedAt = Date.now(); r.voiceRoom = 'nd-' + r.code + '-' + r.startedAt.toString(36);
   const grid = [...r.players.keys()].sort(() => Math.random() - 0.5);
   for (const p of r.players.values()){ p.state = null; p.finished = false; p.score = 0; p.time = 0; }
   broadcast(r, {t:'start', map:r.map, weather:r.weather || 'auto', grid, in:3500});
@@ -249,6 +261,12 @@ function newPlayer(conn){
       case 'chat': if (r) broadcast(r, {t:'chat', id:p.id, text:clean(m.text, 80)}); break;
       case 'horn': if (r && r.status === 'racing' && (!m.on || allow(p))) broadcast(r, {t:'horn', id:p.id, on:!!m.on}, p); break;
       case 'talk': if (r && r.status === 'racing' && (!m.on || allow(p))) broadcast(r, {t:'talk', id:p.id, on:!!m.on}, p); break;
+      // a pass for this race's LiveKit voice room (only for players in the race); 'off' means use the WebSocket walkie-talkie
+      case 'lk':
+        if (r && r.status === 'racing' && LK_ON && allow(p)) p.conn.send({t:'lk', url:LK_URL, token:lkToken(String(p.id), p.name, r.voiceRoom)});
+        else p.conn.send({t:'lk', off:true});
+        break;
+      case 'nitro': if (r && r.status === 'racing' && (!m.on || allow(p))) broadcast(r, {t:'nitro', id:p.id, on:!!m.on}, p); break;
       case 'lights': if (r && r.status === 'racing' && allow(p)){ p.lights = !!m.on; broadcast(r, {t:'lights', id:p.id, on:p.lights}, p); } break;
       case 's': // live car state
         if (r && r.status === 'racing' && Array.isArray(m.d) && m.d.length === 8){

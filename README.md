@@ -108,14 +108,27 @@ To make changes: car stats and prices are in `CARS` in `cars.js`, and map colour
 
 ## Credits
 
-Car models (all [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), recoloured, re-scaled and with wheels separated for the game):
+Car models (all [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), recoloured, re-scaled, colours baked into one texture and wheels separated for the game):
 
-- ["Toyota Corolla AE86 – Super Drift 3D"](https://sketchfab.com/3d-models/toyota-corolla-ae86-super-drift-3d-911e87b9ffbd4d6fa76a5f4475394f27) by [Aeroux Games 3D](https://sketchfab.com/aerouxgames) → `public/models/car.glb` (Hachi)
-- ["Honda Civic EK9 – Super Drift 2"](https://sketchfab.com/3d-models/honda-civic-ek9-super-drift-2-f683404c03b54507a5449467b33b109b) by [Aeroux](https://sketchfab.com/aeroux) → `public/models/hayate.glb` (Hayate R)
-- ["Mazda RX-7 FC (Tuned) – Super Drift 3D"](https://sketchfab.com/3d-models/mazda-rx-7-fc-tuned-super-drift-3d-f4c7078d864d453b89e1d1c2245715e9) by [Aeroux](https://sketchfab.com/aeroux) → `public/models/rotor.glb` (Kaminari FC)
-- ["Ford Escort MK2 Rally Car – Super Rally 3D"](https://sketchfab.com/3d-models/ford-escort-mk2-rally-car-super-rally-3d-3dbdea3e316b4cbda042b76c17f6990b) by [Aeroux](https://sketchfab.com/aeroux) → `public/models/dustrunner.glb` (Dustrunner 2)
-- ["Ford Mustang GT 2005"](https://sketchfab.com/3d-models/ford-mustang-gt-2005-244222815f1441389a26c475668d64d6) by [Aeroux](https://sketchfab.com/aeroux) → `public/models/stallion.glb` (Stallion GT)
-- ["Mitsubishi Lancer Evolution IV [FIXED]"](https://sketchfab.com/3d-models/mitsubishi-lancer-evolution-iv-fixed-45abd8dc56514cb2980c2665c4f10d70) by [Aeroux Games 3D](https://sketchfab.com/aerouxgames) → `public/models/tsukuba.glb` (Tsukuba IV)
+- ["Toyota AE86 LOW POLY"](https://sketchfab.com/3d-models/toyota-ae86-low-poly-eddfeae1992d425c895cad821485b444) by [IvOfficial](https://sketchfab.com/IvOfficial) → `public/models/ae86.glb` (Hachi)
+- ["1997 BMW M3- Low Poly"](https://sketchfab.com/3d-models/1997-bmw-m3-low-poly-2ab3cfcf51ce4ac8a81beb1b6f5d7cc0) by [Poly-On](https://sketchfab.com/Poly-On) → `public/models/m3.glb` (Kaiser M)
+- ["Mazda RX7 Stylised"](https://sketchfab.com/3d-models/mazda-rx7-stylised-898e9be8c8964f6298188a2901216e80) by [SheldonJ99](https://sketchfab.com/sheldonj99) → `public/models/rx7.glb` (Kaminari FD)
+- ["Classic Muscle car"](https://sketchfab.com/3d-models/classic-muscle-car-641efc889e5f4543bae51d0922e6f4b3) by [Lexyc16](https://sketchfab.com/Lexyc16) → `public/models/muscle.glb` (Rumble 70)
+- ["Skyline Nissan R32 Low Poly"](https://sketchfab.com/3d-models/skyline-nissan-r32-low-poly-cd952c00073a40c9822fa3a3d1e08965) by [MR-CARAMBA](https://sketchfab.com/MR-CARAMBA) → `public/models/r32.glb` (Ryujin R)
+- ["Lancer 10 EVO"](https://sketchfab.com/3d-models/lancer-10-evo-ebb534047d6940cfa612e90c2c7c9447) by [MR-CARAMBA](https://sketchfab.com/MR-CARAMBA) → `public/models/evo.glb` (Tsukuba X)
 
-Hachi uses `car.glb`; each other car has its own file. The other files are prepared once with `tools/prep_car.py` (body + four wheels, facing forward, real length). If a model file is missing, that car falls back to the AE86 model or the built-in car bodies.
+Each car has its own file. The files are prepared once with `tools/prep6.py` (uses `prep_car.py` and `prep_atlas.py`) (body + four wheels, facing forward, real length). If a model file is missing, that car falls back to the AE86 model or the built-in car bodies.
 
+
+## Walkie-talkie through LiveKit Cloud (optional)
+Set these three on Render (service → Environment) and redeploy:
+
+| Variable | Where to find it |
+|---|---|
+| `LIVEKIT_URL` | LiveKit Cloud → your project → Settings (starts with `wss://`) |
+| `LIVEKIT_API_KEY` | LiveKit Cloud → Settings → Keys (starts with `API`) |
+| `LIVEKIT_API_SECRET` | shown once when the key is created |
+
+Never put the secret in the code or on GitHub. The server uses it to sign a 2-hour pass for each racer, for their own race's voice room only, with microphone-only rights.
+In an online race everyone joins the voice room at the start; holding the walkie-talkie button turns your mic on.
+Without these variables (or if LiveKit can't be reached) the walkie-talkie falls back to the game's own WebSocket voice.
